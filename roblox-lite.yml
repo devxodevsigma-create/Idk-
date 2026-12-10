@@ -1,0 +1,57 @@
+# Minimal Roblox globals for selene when the full generated std (roblox.yml) is unavailable.
+# On a machine with internet access you can use the full one instead:
+#   selene generate-roblox-std   and set   std = "roblox"   in selene.toml
+---
+base: luau
+name: roblox-lite
+globals:
+  game:
+    any: true
+  workspace:
+    any: true
+  script:
+    any: true
+  plugin:
+    any: true
+  shared:
+    any: true
+  Instance:
+    any: true
+  Enum:
+    any: true
+  task:
+    any: true
+  warn:
+    any: true
+  tick:
+    any: true
+  time:
+    any: true
+  DateTime:
+    any: true
+  Vector3:
+    any: true
+  Vector2:
+    any: true
+  CFrame:
+    any: true
+  Color3:
+    any: true
+  UDim:
+    any: true
+  UDim2:
+    any: true
+  TweenInfo:
+    any: true
+  NumberRange:
+    any: true
+  NumberSequence:
+    any: true
+  ColorSequence:
+    any: true
+  RaycastParams:
+    any: true
+  OverlapParams:
+    any: true
+  Random:
+    any: true
