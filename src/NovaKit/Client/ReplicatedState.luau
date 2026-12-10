@@ -160,7 +160,8 @@ function ReplicatedState.get(channel: string): ReplicatedState
 		_readySignal = Signal.new(),
 		_listeners = {},
 	}
-	local state = (setmetatable(self, ReplicatedState) :: any) :: ReplicatedState
+	-- self :: any: the old type solver would otherwise retype self as setmetatable<Internal, ...>
+	local state: ReplicatedState = setmetatable(self :: any, ReplicatedState) :: any
 	states[channel] = state
 
 	task.spawn(function()

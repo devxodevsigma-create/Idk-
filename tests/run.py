@@ -2,13 +2,14 @@
 """Runs the NovaKit specs with the standalone Luau CLI.
 
 The Roblox engine is emulated by tests/harness (virtual time, Instances, Players, remotes,
-DataStores that answer like Studio without API access, so ProfileStore runs in its offline
-mode). This script turns the Rojo project into a list of instances with their sources,
+DataStores). This script turns the Rojo project into a list of instances with their sources,
 bundles it with the harness and one spec, and runs each spec in its own `luau` process.
 
     python3 tests/run.py                 # every spec
     python3 tests/run.py Currency Net    # specs whose file name contains a filter
     python3 tests/run.py -v              # also show captured warn/print output
+    python3 tests/run.py --deferred      # engine events use Deferred signal behavior
+                                         # (the default for new Roblox places)
 
 The `luau` binary is taken from --luau, the LUAU environment variable, or PATH.
 Requires Python 3.8+.
@@ -116,7 +117,7 @@ def relative(path: pathlib.Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
 
-def bundle(spec: pathlib.Path, instances: list, verbose: bool) -> str:
+def bundle(spec: pathlib.Path, instances: list, verbose: bool, deferred: bool) -> str:
     lines = ["local FILES = {"]
     for instance_path, class_name, path in instances:
         if path is None:
@@ -141,7 +142,10 @@ def bundle(spec: pathlib.Path, instances: list, verbose: bool) -> str:
     lines.append(
         "local SPEC = {%s, %s}" % (luau_string(relative(spec)), luau_string(spec.read_text(encoding="utf-8")))
     )
-    lines.append("local H = { verbose = %s }" % ("true" if verbose else "false"))
+    lines.append(
+        "local H = { verbose = %s, defaultSignalBehavior = %s }"
+        % ("true" if verbose else "false", '"Deferred"' if deferred else '"Immediate"')
+    )
     lines.append(
         "for _, file in HARNESS do\n"
         "\tlocal chunk = assert(loadstring(file[2], \"=\" .. file[1]))\n"
@@ -165,6 +169,9 @@ def main() -> int:
     parser.add_argument("filters", nargs="*", help="only run specs whose file name contains one of these")
     parser.add_argument("--luau", help="path to the luau binary")
     parser.add_argument("-v", "--verbose", action="store_true", help="show captured output")
+    parser.add_argument(
+        "--deferred", action="store_true", help="run engine events with Deferred signal behavior"
+    )
     args = parser.parse_args()
 
     luau = find_luau(args.luau)
@@ -181,7 +188,7 @@ def main() -> int:
     for spec in specs:
         name = spec.name[: -len(".spec.luau")]
         bundle_path = BUILD / f"{name}.bundle.luau"
-        bundle_path.write_text(bundle(spec, instances, args.verbose), encoding="utf-8")
+        bundle_path.write_text(bundle(spec, instances, args.verbose, args.deferred), encoding="utf-8")
         print(f"{name}")
         try:
             completed = subprocess.run(

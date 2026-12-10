@@ -51,7 +51,7 @@ export type Config<T> = {
 	StoreName: string, -- DataStore name
 	Template: T, -- default data for new players; missing keys are filled in for existing ones
 	Replicate: { string }?, -- top-level keys sent to the owning client (everything else stays private)
-	Migrations: { (data: any) -> any }?, -- Migrations[n] upgrades data from version n-1 to n
+	Migrations: { (data: any) -> ...any }?, -- Migrations[n] upgrades version n-1 to n (mutate data or return a new table)
 	KeyPrefix: string?, -- profile key prefix (default "Player_")
 	Mock: boolean?, -- use ProfileStore's in-memory mock store (nothing is saved)
 	KickMessage: string?, -- shown when data can't be loaded
@@ -75,7 +75,8 @@ export type DataService<T> = {
 	IsLoaded: (self: DataService<T>, player: Player) -> boolean,
 	WaitForData: (self: DataService<T>, player: Player, timeout: number?) -> T?,
 	GetData: (self: DataService<T>, player: Player) -> T?,
-	GetProfile: (self: DataService<T>, player: Player) -> ProfileStore.Profile<T>?,
+	-- Profile<any>: ProfileStore types Data as T & JSONAcceptable, which stops Luau inferring T from Template
+	GetProfile: (self: DataService<T>, player: Player) -> ProfileStore.Profile<any>?,
 	Get: (self: DataService<T>, player: Player, path: Path.Path) -> any,
 	Set: (self: DataService<T>, player: Player, path: Path.Path, value: any) -> boolean,
 	Increment: (self: DataService<T>, player: Player, path: Path.Path, delta: number) -> number?,
@@ -105,7 +106,7 @@ type Internal = {
 	_storeName: string,
 	_template: { [string]: any },
 	_replicatedKeys: { [string]: boolean },
-	_migrations: { (any) -> any },
+	_migrations: { (any) -> ...any },
 	_version: number,
 	_keyPrefix: string,
 	_kickMessage: string,
@@ -368,6 +369,14 @@ local function unload(self: Internal, player: Player, profile: Profile)
 	self._unloading[player] = nil
 end
 
+-- Kicks the player unless they already left or the server is shutting down (everyone is
+-- disconnected then anyway, and the message would be misleading).
+local function kick(self: Internal, player: Player, message: string)
+	if player.Parent == Players and not self._destroyed and not ProfileStore.IsClosing then
+		player:Kick(message)
+	end
+end
+
 local function load(self: Internal, player: Player)
 	if self._destroyed or self._profiles[player] or self._loading[player] then
 		return
@@ -391,9 +400,7 @@ local function load(self: Internal, player: Player)
 
 	if profile == nil then
 		-- nil also means the player left, or the server is shutting down.
-		if player.Parent == Players and not self._destroyed then
-			player:Kick(self._kickMessage)
-		end
+		kick(self, player, self._kickMessage)
 		return
 	end
 
@@ -406,25 +413,33 @@ local function load(self: Internal, player: Player)
 	if player.Parent ~= Players or self._destroyed or not profile:IsActive() then
 		if profile:IsActive() then
 			profile:EndSession()
-		elseif player.Parent == Players and not self._destroyed then
-			player:Kick(SESSION_ENDED_KICK)
+		else
+			kick(self, player, SESSION_ENDED_KICK)
 		end
 		return
 	end
 	if migrated == nil then
 		warn(`[NovaKit.DataService] {player.Name} ({key}): {problem}`)
 		profile:EndSession() -- saves the original data back unchanged
-		player:Kick(if outdated then OUTDATED_KICK else self._kickMessage)
+		kick(self, player, if outdated then OUTDATED_KICK else self._kickMessage)
 		return
 	end
 	profile.Data = migrated
 	profile:Reconcile()
 	warnTypeMismatches(self, profile.Data)
 
+	-- ProfileStore fires OnLastSave just before a session's final save, while the profile can
+	-- still be written: the player left ("Manual"), another server took the session
+	-- ("External") or the server is closing ("Shutdown"). Unloading here runs ObservePlayers
+	-- cleanups early enough for their writes to be part of that save.
+	profile.OnLastSave:Connect(function()
+		unload(self, player, profile)
+	end)
+	-- Fires after the final save, or when the session was lost without one.
 	profile.OnSessionEnd:Connect(function()
 		unload(self, player, profile)
-		if not self._leaving[player] and player.Parent == Players then
-			player:Kick(SESSION_ENDED_KICK)
+		if not self._leaving[player] then
+			kick(self, player, SESSION_ENDED_KICK)
 		end
 	end)
 
@@ -482,7 +497,7 @@ function DataService.new<T>(config: Config<T>): DataService<T>
 		end
 	end
 
-	local migrations = config.Migrations or {}
+	local migrations: { (any) -> ...any } = config.Migrations or {}
 	local count = 0
 	for index, migration in migrations do
 		count += 1
@@ -492,8 +507,9 @@ function DataService.new<T>(config: Config<T>): DataService<T>
 	assert(count == #migrations, "[NovaKit.DataService] Migrations must not have gaps")
 	template[VERSION_KEY] = #migrations
 
+	local replicate: { string } = config.Replicate or {}
 	local replicatedKeys = {}
-	for _, key in config.Replicate or {} do
+	for _, key in replicate do
 		assert(type(key) == "string", "[NovaKit.DataService] Replicate entries must be strings")
 		assert(not RESERVED[key], `[NovaKit.DataService] "{key}" is reserved and can't be replicated`)
 		replicatedKeys[key] = true
@@ -526,7 +542,7 @@ function DataService.new<T>(config: Config<T>): DataService<T>
 		_deadListeners = 0,
 
 		_loaded = Signal.new(),
-		_trove = Trove.new(),
+		_trove = Trove.new() :: any, -- the old type solver can't match Trove's generic methods to themselves
 	}
 	return (setmetatable(self, DataService) :: any) :: DataService<T>
 end
@@ -613,11 +629,11 @@ function DataService.WaitForData(self: Internal, player: Player, timeout: number
 		task.spawn(thread, result)
 	end
 
-	waiting:Connect(self._loaded, function(loadedPlayer: Player, data: any)
+	waiting:Add(self._loaded:Connect(function(loadedPlayer: Player, data: any)
 		if loadedPlayer == player then
 			finish(data)
 		end
-	end)
+	end))
 	waiting:Connect(Players.PlayerRemoving, function(leavingPlayer: Player)
 		if leavingPlayer == player then
 			finish(nil)

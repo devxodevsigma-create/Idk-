@@ -11,7 +11,8 @@
 	    contexts (each with its own module cache, like separate Luau VMs), with network
 	    latency, Roblox-style argument copying and queuing until a listener connects
 	  - DataStoreService that answers like Studio without API access ("403"), which makes
-	    ProfileStore run in its built-in offline mode
+	    ProfileStore run in its built-in offline mode; or, with H.liveDataStores, in-memory
+	    DataStores so ProfileStore runs its real DataStore code (see "Live DataStores")
 	  - RunService:IsServer()/IsClient() that answer per context
 
 	Which context a call comes from is found from the calling function's environment
@@ -32,7 +33,8 @@ H.prints = {}
 H.sent = {}
 H.kicks = {}
 H.latency = 1 / 64
-H.signalBehavior = "Immediate"
+H.defaultSignalBehavior = H.defaultSignalBehavior or "Immediate"
+H.signalBehavior = H.defaultSignalBehavior
 H.isStudio = true
 
 local BASE_EPOCH = 1767225600 -- 2026-01-01T00:00:00Z
@@ -1237,13 +1239,156 @@ local dataStoreMethods = {
 	GetVersionAsync = apiDenied,
 }
 
+-- Live DataStores ------------------------------------------------------------------------
+-- Opt in by setting H.liveDataStores = true (usually with H.isStudio = false, like a live
+-- server) before ProfileStore is first required. Values are kept in memory per store and key
+-- and copied the way a DataStore stores JSON, so nothing shares tables with the game, and
+-- every request takes H.dataStoreLatency seconds. ProfileStore then runs its real DataStore
+-- code (session locks in the saved metadata, final saves, BindToClose) instead of its mock.
+H.liveDataStores = false
+H.dataStoreLatency = 0.05
+local liveData = {} -- [store name] = { [key] = entry }
+
+-- Copies `value` like storing it as JSON would, and errors where a DataStore would refuse it.
+local function storeCopy(value, path, seen)
+	local kind = typeShim(value)
+	if kind == "nil" or kind == "boolean" then
+		return value
+	elseif kind == "number" then
+		if value ~= value or value == math.huge or value == -math.huge then
+			error(`[harness DataStore] can't store {value} at {path}`, 0)
+		end
+		return value
+	elseif kind == "string" then
+		if utf8.len(value) == nil then
+			error(`[harness DataStore] can't store a string that is not valid UTF-8 at {path}`, 0)
+		end
+		return value
+	elseif kind == "buffer" then
+		local copy = buffer.create(buffer.len(value))
+		buffer.copy(copy, 0, value)
+		return copy
+	elseif kind == "table" then
+		if seen[value] then
+			error(`[harness DataStore] can't store a table that contains itself at {path}`, 0)
+		end
+		seen[value] = true
+		local copy = {}
+		local length = #value
+		local hasStringKey = false
+		for key, child in value do
+			if type(key) == "string" then
+				hasStringKey = true
+			elseif type(key) ~= "number" or key % 1 ~= 0 or key < 1 or key > length then
+				error(`[harness DataStore] can't store a table with key {tostring(key)} at {path}`, 0)
+			end
+			copy[key] = storeCopy(child, `{path}.{tostring(key)}`, seen)
+		end
+		if hasStringKey and length > 0 then
+			error(`[harness DataStore] can't store a table with both array and string keys at {path}`, 0)
+		end
+		seen[value] = nil
+		return copy
+	end
+	error(`[harness DataStore] can't store a {kind} at {path}`, 0)
+end
+
+local function newKeyInfo(entry)
+	local info = {
+		Version = tostring(entry.version),
+		CreatedTime = entry.created,
+		UpdatedTime = entry.updated,
+		GetUserIds = function(_self)
+			return table.clone(entry.userIds)
+		end,
+		GetMetadata = function(_self)
+			return storeCopy(entry.metadata, "metadata", {})
+		end,
+	}
+	kinds[info] = "Instance"
+	return info
+end
+
+local function writeEntry(storeName, key, value, userIds, metadata)
+	local store = liveData[storeName] or {}
+	liveData[storeName] = store
+	local now = math.floor((BASE_EPOCH + clock.now) * 1000)
+	local copied = storeCopy(value, `{storeName}/{key}`, {})
+	local copiedMetadata = if type(metadata) == "table" then storeCopy(metadata, "metadata", {}) else {}
+	local entry = store[key] or { version = 0, created = now }
+	entry.version += 1
+	entry.updated = now
+	entry.value = copied
+	entry.userIds = if type(userIds) == "table" then table.clone(userIds) else {}
+	entry.metadata = copiedMetadata
+	store[key] = entry
+	return entry
+end
+
+local liveDataStoreMethods = {}
+
+function liveDataStoreMethods.GetAsync(self, key)
+	task.wait(H.dataStoreLatency)
+	local entry = liveData[self.Name] and liveData[self.Name][key]
+	if entry == nil then
+		return nil, nil
+	end
+	return storeCopy(entry.value, key, {}), newKeyInfo(entry)
+end
+
+function liveDataStoreMethods.SetAsync(self, key, value, userIds)
+	task.wait(H.dataStoreLatency)
+	return tostring(writeEntry(self.Name, key, value, userIds, nil).version)
+end
+
+function liveDataStoreMethods.UpdateAsync(self, key, transform)
+	task.wait(H.dataStoreLatency)
+	local entry = liveData[self.Name] and liveData[self.Name][key]
+	local current = if entry then storeCopy(entry.value, key, {}) else nil
+	local new, userIds, metadata = transform(current, if entry then newKeyInfo(entry) else nil)
+	if new == nil then
+		return nil, nil -- the transform cancelled the update
+	end
+	entry = writeEntry(self.Name, key, new, userIds, metadata)
+	return storeCopy(entry.value, key, {}), newKeyInfo(entry)
+end
+
+function liveDataStoreMethods.RemoveAsync(self, key)
+	task.wait(H.dataStoreLatency)
+	local store = liveData[self.Name]
+	local entry = store and store[key]
+	if entry == nil then
+		return nil, nil
+	end
+	store[key] = nil
+	return storeCopy(entry.value, key, {}), newKeyInfo(entry)
+end
+
+-- The value saved under `key` in a live DataStore (a copy), or nil.
+function H.dataStoreValue(storeName, key)
+	local entry = liveData[storeName] and liveData[storeName][key]
+	return if entry then storeCopy(entry.value, key, {}) else nil
+end
+
+-- The user ids saved with `key` in a live DataStore (what DataStoreKeyInfo:GetUserIds returns).
+function H.dataStoreUserIds(storeName, key)
+	local entry = liveData[storeName] and liveData[storeName][key]
+	return if entry then table.clone(entry.userIds) else nil
+end
+
+local function newDataStore(name)
+	return setmetatable({ Name = name }, {
+		__index = if H.liveDataStores then liveDataStoreMethods else dataStoreMethods,
+	})
+end
+
 defineClass("DataStoreService", "Instance", {
 	methods = {
 		GetDataStore = function(_self, name)
-			return setmetatable({ Name = name }, { __index = dataStoreMethods })
+			return newDataStore(name)
 		end,
 		GetOrderedDataStore = function(_self, name)
-			return setmetatable({ Name = name }, { __index = dataStoreMethods })
+			return newDataStore(name)
 		end,
 		GetRequestBudgetForRequestType = function()
 			return 100

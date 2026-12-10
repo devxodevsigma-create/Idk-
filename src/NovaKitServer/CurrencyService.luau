@@ -20,6 +20,8 @@
 	Safety
 	  - Every check-and-write happens in one step with no yields, so two purchases running at
 	    once can never spend the same coins, and balances never go below zero.
+	  - AddMany/SpendMany write every balance before any listener runs, so a listener that
+	    changes a balance can't have its change overwritten by the rest of the batch.
 	  - Amounts must be finite and non-negative (and whole for Integer currencies). Breaking
 	    that is a bug in the calling code, so it raises an error instead of being ignored.
 	  - Balances are capped at Max (default 1e308) instead of overflowing to infinity.
@@ -74,6 +76,12 @@ type Currency = {
 	integer: boolean,
 	leaderstat: boolean,
 	segments: Path.Segments,
+}
+
+type Step = {
+	currency: Currency,
+	old: number,
+	new: number,
 }
 
 type Internal = {
@@ -146,6 +154,33 @@ local function write(self: Internal, player: Player, currency: Currency, old: nu
 	self._data:Set(player, currency.segments, new)
 	markStat(self, player, currency)
 	self.Changed:Fire(player, currency.name, new, new - old, reason)
+end
+
+-- Writes every balance of a batch in one DataService write, then reports the changes.
+-- Writing them one at a time would run listeners in between, and a listener that changed a
+-- later currency of the batch would have that change overwritten by the planned value.
+local function writeBatch(self: Internal, player: Player, plan: { Step }, reason: string?)
+	local changes: { Step } = {}
+	for _, step in plan do
+		if step.new ~= step.old then
+			table.insert(changes, step)
+		end
+	end
+	if #changes == 0 then
+		return
+	end
+	self._data:Update(player, { self._key }, function(balances)
+		for _, step in changes do
+			balances[step.currency.name] = step.new
+		end
+		return balances
+	end)
+	for _, step in changes do
+		markStat(self, player, step.currency)
+	end
+	for _, step in changes do
+		self.Changed:Fire(player, step.currency.name, step.new, step.new - step.old, reason)
+	end
 end
 
 -- The balances table itself could have been overwritten by old code or a bad migration.
@@ -286,7 +321,7 @@ function CurrencyService.new(
 		_dirtyStats = {},
 		_statInterval = statInterval,
 		_statElapsed = 0,
-		_trove = Trove.new(),
+		_trove = Trove.new() :: any, -- the old type solver can't match Trove's generic methods to themselves
 	}
 
 	self._trove:Add(data:ObservePlayers(function(player)
@@ -371,7 +406,7 @@ function CurrencyService.AddMany(
 	amounts: { [string]: number },
 	reason: string?
 ): boolean
-	local plan: { { currency: Currency, balance: number, amount: number } } = {}
+	local plan: { Step } = {}
 	for name, amount in amounts do
 		local currency = getCurrency(self, name)
 		checkAmount(currency, amount)
@@ -379,18 +414,9 @@ function CurrencyService.AddMany(
 		if balance == nil then
 			return false
 		end
-		table.insert(plan, { currency = currency, balance = balance, amount = amount })
+		table.insert(plan, { currency = currency, old = balance, new = math.min(balance + amount, currency.max) })
 	end
-	for _, step in plan do
-		write(
-			self,
-			player,
-			step.currency,
-			step.balance,
-			math.min(step.balance + step.amount, step.currency.max),
-			reason
-		)
-	end
+	writeBatch(self, player, plan, reason)
 	return true
 end
 
@@ -419,7 +445,7 @@ function CurrencyService.SpendMany(
 	costs: { [string]: number },
 	reason: string?
 ): boolean
-	local plan: { { currency: Currency, balance: number, amount: number } } = {}
+	local plan: { Step } = {}
 	for name, amount in costs do
 		local currency = getCurrency(self, name)
 		checkAmount(currency, amount)
@@ -427,11 +453,9 @@ function CurrencyService.SpendMany(
 		if balance == nil or balance < amount then
 			return false
 		end
-		table.insert(plan, { currency = currency, balance = balance, amount = amount })
+		table.insert(plan, { currency = currency, old = balance, new = balance - amount })
 	end
-	for _, step in plan do
-		write(self, player, step.currency, step.balance, step.balance - step.amount, reason)
-	end
+	writeBatch(self, player, plan, reason)
 	return true
 end
 
