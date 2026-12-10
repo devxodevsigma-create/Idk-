@@ -118,7 +118,11 @@ end
 --[=[ An Instance of the given class (uses IsA, so "BasePart" accepts any part). ]=]
 function Net.InstanceOf(className: string): (any) -> boolean
 	return function(value)
-		return typeof(value) == "Instance" and value:IsA(className)
+		if typeof(value) ~= "Instance" then
+			return false
+		end
+		local instance: Instance = value
+		return instance:IsA(className)
 	end
 end
 
@@ -149,7 +153,7 @@ function Net.compileCheck(check: Check): (any) -> boolean
 end
 
 local function compileChecks(checks: { Check }): (...any) -> boolean
-	local predicates = table.create(#checks)
+	local predicates: { (any) -> boolean } = {}
 	for i, check in checks do
 		predicates[i] = Net.compileCheck(check)
 	end
@@ -290,12 +294,7 @@ end
 	A rejected call or a handler error returns nil to the client; the error itself is only
 	logged on the server so internal details are not leaked.
 ]=]
-function Net.OnServerInvoke(
-	name: string,
-	checks: { Check },
-	handler: (Player, ...any) -> ...any,
-	options: Options?
-)
+function Net.OnServerInvoke(name: string, checks: { Check }, handler: (Player, ...any) -> ...any, options: Options?)
 	assert(IS_SERVER, "[NovaKit.Net] OnServerInvoke is server only")
 	local validate = compileChecks(checks)
 	local allow = newLimiter(options)

@@ -29,6 +29,7 @@ local RunService = game:GetService("RunService")
 local NovaKit = ReplicatedStorage.NovaKit
 local Net = require(NovaKit.Net)
 local Path = require(NovaKit.Path)
+local Trove = require(NovaKit.Packages.Trove)
 
 export type Options = {
 	Rate: number?, -- maximum sends per second per player (default 20)
@@ -59,7 +60,7 @@ type Internal = {
 	_records: { [Player]: Record },
 	_requested: { [Player]: boolean },
 	_dirty: { [Player]: boolean },
-	_connections: { RBXScriptConnection },
+	_trove: Trove.Trove,
 }
 
 local DEFAULT_RATE = 20
@@ -172,35 +173,26 @@ function StateReplicator.new(channel: string, options: Options?): StateReplicato
 		_records = {},
 		_requested = {},
 		_dirty = {},
-		_connections = {},
+		_trove = Trove.new(),
 	}
 
-	table.insert(
-		self._connections,
-		Net.OnServerEvent(remoteName, { Net.OneOf({ "ready" }) }, function(player)
-			onRequest(self, player)
-		end, { RateLimit = 1, Burst = 3 })
-	)
+	self._trove:Add(Net.OnServerEvent(remoteName, { Net.OneOf({ "ready" }) }, function(player)
+		onRequest(self, player)
+	end, { RateLimit = 1, Burst = 3 }))
 
-	table.insert(
-		self._connections,
-		RunService.Heartbeat:Connect(function(deltaTime: number)
-			self._elapsed += deltaTime
-			if self._elapsed >= self._interval and next(self._dirty) ~= nil then
-				self._elapsed = 0
-				flush(self)
-			end
-		end)
-	)
+	self._trove:Connect(RunService.Heartbeat, function(deltaTime: number)
+		self._elapsed += deltaTime
+		if self._elapsed >= self._interval and next(self._dirty) ~= nil then
+			self._elapsed = 0
+			flush(self)
+		end
+	end)
 
-	table.insert(
-		self._connections,
-		Players.PlayerRemoving:Connect(function(player)
-			self._records[player] = nil
-			self._requested[player] = nil
-			self._dirty[player] = nil
-		end)
-	)
+	self._trove:Connect(Players.PlayerRemoving, function(player: Player)
+		self._records[player] = nil
+		self._requested[player] = nil
+		self._dirty[player] = nil
+	end)
 
 	return (setmetatable(self, StateReplicator) :: any) :: StateReplicator
 end
@@ -281,10 +273,7 @@ function StateReplicator.IsTracking(self: Internal, player: Player): boolean
 end
 
 function StateReplicator.Destroy(self: Internal)
-	for _, connection in self._connections do
-		connection:Disconnect()
-	end
-	table.clear(self._connections)
+	self._trove:Destroy()
 	table.clear(self._records)
 	table.clear(self._requested)
 	table.clear(self._dirty)

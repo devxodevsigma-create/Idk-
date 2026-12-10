@@ -127,6 +127,19 @@ function Path.overlaps(a: Segments, b: Segments): boolean
 	return Path.isPrefix(a, b) or Path.isPrefix(b, a)
 end
 
+--[=[
+	A string that identifies the path exactly, for use as a table key. Unlike toString,
+	{ "Inventory", 1 } and "Inventory.1" get different keys, and so do { "a.b" } and "a.b".
+]=]
+function Path.key(segments: Segments): string
+	local parts = table.create(#segments)
+	for i, segment in segments do
+		local text = tostring(segment)
+		parts[i] = `{if type(segment) == "number" then "#" else "$"}{#text}:{text}`
+	end
+	return table.concat(parts)
+end
+
 function Path.toString(segments: Segments): string
 	local parts = table.create(#segments)
 	for i, segment in segments do

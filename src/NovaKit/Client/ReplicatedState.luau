@@ -194,7 +194,8 @@ function ReplicatedState.WaitForReady(self: Internal, timeout: number?): boolean
 			if timer then
 				task.cancel(timer)
 			end
-			task.spawn(thread, true)
+			-- Deferred so that Observe/OnReady callbacks for this snapshot run first.
+			task.defer(thread, true)
 		end
 	end)
 	if timeout then
@@ -240,7 +241,7 @@ end
 ]=]
 function ReplicatedState.OnChanged(self: Internal, path: Path.Path, callback: Callback): Connection
 	local segments = Path.own(Path.parse(path))
-	local key = Path.toString(segments)
+	local key = Path.key(segments)
 	local listener = self._listeners[key]
 	if listener == nil then
 		listener = { segments = segments, signal = Signal.new(), count = 0 }

@@ -1,0 +1,26 @@
+{
+  "name": "NovaKit-Dev",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "NovaKit": {
+        "$path": "src/NovaKit"
+      }
+    },
+    "ServerScriptService": {
+      "NovaKitServer": {
+        "$path": "src/NovaKitServer"
+      },
+      "Example": {
+        "$path": "examples/basic/server"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "Example": {
+          "$path": "examples/basic/client"
+        }
+      }
+    }
+  }
+}

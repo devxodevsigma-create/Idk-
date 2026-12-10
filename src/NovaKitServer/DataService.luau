@@ -40,6 +40,7 @@ local NovaKit = ReplicatedStorage.NovaKit
 local Path = require(NovaKit.Path)
 local Signal = require(NovaKit.Packages.Signal)
 local Storable = require(NovaKit.Storable)
+local Trove = require(NovaKit.Packages.Trove)
 
 local ProfileStore = require(script.Parent.Packages.ProfileStore)
 local StateReplicator = require(script.Parent.StateReplicator)
@@ -66,6 +67,8 @@ export type Connection = {
 	Disconnect: (self: Connection) -> (),
 }
 
+export type Cleanup = () -> ()
+
 export type DataService<T> = {
 	Start: (self: DataService<T>) -> (),
 	RegisterKey: (self: DataService<T>, key: string, default: any, options: KeyOptions?) -> (),
@@ -82,13 +85,13 @@ export type DataService<T> = {
 	ClaimOnce: (self: DataService<T>, player: Player, key: string) -> boolean,
 	HasClaimed: (self: DataService<T>, player: Player, key: string) -> boolean,
 	OnChanged: (self: DataService<T>, path: Path.Path, callback: (player: Player, value: any) -> ()) -> Connection,
-	ObservePlayers: (self: DataService<T>, callback: (player: Player, data: T) -> (() -> ())?) -> Connection,
+	ObservePlayers: (self: DataService<T>, callback: (player: Player, data: T) -> Cleanup?) -> Connection,
 	Destroy: (self: DataService<T>) -> (),
 }
 
 type Observer = {
-	callback: (Player, any) -> (() -> ())?,
-	cleanups: { [Player]: () -> () },
+	callback: (Player, any) -> Cleanup?,
+	cleanups: { [Player]: Cleanup },
 	connected: boolean,
 }
 
@@ -125,7 +128,7 @@ type Internal = {
 	_deadListeners: number,
 
 	_loaded: Signal.Signal<Player, any>,
-	_connections: { RBXScriptConnection },
+	_trove: Trove.Trove,
 }
 
 local VERSION_KEY = "_Version"
@@ -143,15 +146,19 @@ local warnedTypeMismatch: { [string]: boolean } = {}
 
 -- Utilities ----------------------------------------------------------------------------
 
-local function deepCopy<V>(value: V): V
+local function deepCopy(value: any): any
 	if type(value) ~= "table" then
 		return value
 	end
 	local copy = {}
-	for key, child in value :: any do
+	for key, child in value do
 		copy[key] = deepCopy(child)
 	end
-	return copy :: any
+	return copy
+end
+
+local function traceback(message: any): string
+	return debug.traceback(tostring(message), 2)
 end
 
 local function isFinite(value: any): boolean
@@ -317,7 +324,7 @@ local function runObserver(self: Internal, observer: Observer, player: Player, p
 	if not observer.connected then
 		return
 	end
-	local ok, result = xpcall(observer.callback, debug.traceback, player, profile.Data)
+	local ok, result = xpcall(observer.callback, traceback, player, profile.Data)
 	if not ok then
 		warn(`[NovaKit.DataService] ObservePlayers callback failed for {player.Name}: {result}`)
 		return
@@ -336,7 +343,7 @@ local function runCleanup(observer: Observer, player: Player)
 	local cleanup = observer.cleanups[player]
 	if cleanup then
 		observer.cleanups[player] = nil
-		local ok, err = xpcall(cleanup, debug.traceback)
+		local ok, err = xpcall(cleanup :: () -> ...any, traceback)
 		if not ok then
 			warn(`[NovaKit.DataService] ObservePlayers cleanup failed for {player.Name}: {err}`)
 		end
@@ -390,14 +397,20 @@ local function load(self: Internal, player: Player)
 		return
 	end
 
-	if player.Parent ~= Players or self._destroyed then
-		profile:EndSession()
-		return
-	end
-
 	profile:AddUserId(player.UserId) -- GDPR: lets Roblox erasure requests find this key
 
 	local migrated, problem, outdated = migrate(self, profile.Data)
+	-- ProfileStore doesn't return a session for a player who already left, but a migration
+	-- that yields (they shouldn't) gives the player time to leave or another server time to
+	-- take the session.
+	if player.Parent ~= Players or self._destroyed or not profile:IsActive() then
+		if profile:IsActive() then
+			profile:EndSession()
+		elseif player.Parent == Players and not self._destroyed then
+			player:Kick(SESSION_ENDED_KICK)
+		end
+		return
+	end
 	if migrated == nil then
 		warn(`[NovaKit.DataService] {player.Name} ({key}): {problem}`)
 		profile:EndSession() -- saves the original data back unchanged
@@ -414,10 +427,6 @@ local function load(self: Internal, player: Player)
 			player:Kick(SESSION_ENDED_KICK)
 		end
 	end)
-
-	if not profile:IsActive() then
-		return -- ended while migrating (another server took the session)
-	end
 
 	self._profiles[player] = profile
 	local replicator = self._replicator
@@ -517,7 +526,7 @@ function DataService.new<T>(config: Config<T>): DataService<T>
 		_deadListeners = 0,
 
 		_loaded = Signal.new(),
-		_connections = {},
+		_trove = Trove.new(),
 	}
 	return (setmetatable(self, DataService) :: any) :: DataService<T>
 end
@@ -559,22 +568,16 @@ function DataService.Start(self: Internal)
 		end
 	end
 
-	local store = ProfileStore.New(self._storeName, self._template)
+	local store = ProfileStore.New(self._storeName, self._template :: any)
 	self._store = if self._mock then store.Mock else store
 	self._replicator = StateReplicator.new("Data", { Rate = self._replicationRate })
 
-	table.insert(
-		self._connections,
-		Players.PlayerAdded:Connect(function(player)
-			load(self, player)
-		end)
-	)
-	table.insert(
-		self._connections,
-		Players.PlayerRemoving:Connect(function(player)
-			onPlayerRemoving(self, player)
-		end)
-	)
+	self._trove:Connect(Players.PlayerAdded, function(player: Player)
+		load(self, player)
+	end)
+	self._trove:Connect(Players.PlayerRemoving, function(player: Player)
+		onPlayerRemoving(self, player)
+	end)
 	for _, player in Players:GetPlayers() do
 		task.spawn(load, self, player)
 	end
@@ -599,41 +602,31 @@ function DataService.WaitForData(self: Internal, player: Player, timeout: number
 
 	local thread = coroutine.running()
 	local finished = false
-	local connections: { { Disconnect: (any) -> () } } = {}
-	local timer: thread? = nil
+	local waiting = Trove.new()
 
 	local function finish(result: any)
 		if finished then
 			return
 		end
 		finished = true
-		for _, connection in connections do
-			connection:Disconnect()
-		end
-		if timer and coroutine.running() ~= timer then
-			task.cancel(timer)
-		end
+		waiting:Destroy()
 		task.spawn(thread, result)
 	end
 
-	table.insert(
-		connections,
-		self._loaded:Connect(function(loadedPlayer, data)
-			if loadedPlayer == player then
-				finish(data)
-			end
-		end)
-	)
-	table.insert(
-		connections,
-		Players.PlayerRemoving:Connect(function(leavingPlayer)
-			if leavingPlayer == player then
-				finish(nil)
-			end
-		end)
-	)
+	waiting:Connect(self._loaded, function(loadedPlayer: Player, data: any)
+		if loadedPlayer == player then
+			finish(data)
+		end
+	end)
+	waiting:Connect(Players.PlayerRemoving, function(leavingPlayer: Player)
+		if leavingPlayer == player then
+			finish(nil)
+		end
+	end)
 	if timeout then
-		timer = task.delay(timeout, finish, nil)
+		waiting:Add(task.delay(timeout, function()
+			finish(nil)
+		end))
 	end
 	return coroutine.yield()
 end
@@ -782,7 +775,9 @@ local function getArray(self: Internal, player: Player, segments: Path.Segments)
 	end
 	local array = Path.get(profile.Data, segments)
 	if type(array) ~= "table" then
-		return profile, nil, `{Path.toString(segments)} is {if array == nil then "missing" else `a {type(array)}`}, not an array`
+		return profile,
+			nil,
+			`{Path.toString(segments)} is {if array == nil then "missing" else `a {type(array)}`}, not an array`
 	end
 	if not isArrayLike(array) then
 		return profile, nil, `{Path.toString(segments)} is a dictionary, not an array`
@@ -879,7 +874,7 @@ function DataService.ClaimOnce(self: Internal, player: Player, key: string): boo
 	if profile == nil then
 		return false
 	end
-	local data = profile.Data
+	local data: any = profile.Data
 	local claims = data[CLAIMS_KEY]
 	if type(claims) ~= "table" then
 		claims = {}
@@ -898,7 +893,8 @@ function DataService.HasClaimed(self: Internal, player: Player, key: string): bo
 	if profile == nil then
 		return false
 	end
-	local claims = profile.Data[CLAIMS_KEY]
+	local data: any = profile.Data
+	local claims = data[CLAIMS_KEY]
 	return type(claims) == "table" and claims[key] ~= nil
 end
 
@@ -938,7 +934,7 @@ end
 			end
 		end)
 ]=]
-function DataService.ObservePlayers(self: Internal, callback: (player: Player, data: any) -> (() -> ())?): Connection
+function DataService.ObservePlayers(self: Internal, callback: (player: Player, data: any) -> Cleanup?): Connection
 	local observer: Observer = {
 		callback = callback,
 		cleanups = {},
@@ -970,10 +966,7 @@ function DataService.Destroy(self: Internal)
 		return
 	end
 	self._destroyed = true
-	for _, connection in self._connections do
-		connection:Disconnect()
-	end
-	table.clear(self._connections)
+	self._trove:Destroy()
 	for player, profile in table.clone(self._profiles) do
 		self._leaving[player] = true
 		unload(self, player, profile)

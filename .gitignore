@@ -1,0 +1,11 @@
+# Generated
+sourcemap.json
+roblox.yml
+/build/
+*.rbxl.lock
+*.rbxlx.lock
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.claude/settings.local.json

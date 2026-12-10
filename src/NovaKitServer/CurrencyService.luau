@@ -36,7 +36,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local NovaKit = ReplicatedStorage.NovaKit
+local Path = require(NovaKit.Path)
 local Signal = require(NovaKit.Packages.Signal)
+local Trove = require(NovaKit.Packages.Trove)
 
 local DataService = require(script.Parent.DataService)
 
@@ -71,19 +73,21 @@ type Currency = {
 	max: number,
 	integer: boolean,
 	leaderstat: boolean,
-	segments: { string },
+	segments: Path.Segments,
 }
 
 type Internal = {
 	Changed: Signal.Signal<Player, string, number, number, string?>,
 	_data: DataService.DataService<any>,
+	_key: string,
+	_defaults: { [string]: number },
 	_currencies: { [string]: Currency },
 	_stats: { [Player]: { [string]: NumberValue } },
 	_ownedFolders: { [Player]: Folder },
 	_dirtyStats: { [Player]: { [string]: boolean } },
 	_statInterval: number,
 	_statElapsed: number,
-	_connections: { { Disconnect: (any) -> () } },
+	_trove: Trove.Trove,
 }
 
 local DEFAULT_MAX = 1e308
@@ -106,7 +110,10 @@ end
 
 local function checkAmount(currency: Currency, amount: number)
 	if not isFinite(amount) or amount < 0 then
-		error(`[NovaKit.CurrencyService] {currency.name} amount must be a finite number >= 0, got {tostring(amount)}`, 3)
+		error(
+			`[NovaKit.CurrencyService] {currency.name} amount must be a finite number >= 0, got {tostring(amount)}`,
+			3
+		)
 	end
 	if currency.integer and amount % 1 ~= 0 then
 		error(`[NovaKit.CurrencyService] {currency.name} only accepts whole amounts, got {amount}`, 3)
@@ -139,6 +146,17 @@ local function write(self: Internal, player: Player, currency: Currency, old: nu
 	self._data:Set(player, currency.segments, new)
 	markStat(self, player, currency)
 	self.Changed:Fire(player, currency.name, new, new - old, reason)
+end
+
+-- The balances table itself could have been overwritten by old code or a bad migration.
+local function repairContainer(self: Internal, player: Player)
+	local container = self._data:Get(player, { self._key })
+	if type(container) ~= "table" or container[1] ~= nil then
+		warn(
+			`[NovaKit.CurrencyService] {player.Name}'s saved {self._key} was not a table of balances; reset to defaults`
+		)
+		self._data:Set(player, { self._key }, table.clone(self._defaults))
+	end
 end
 
 local function sanitize(self: Internal, player: Player, currency: Currency)
@@ -249,7 +267,7 @@ function CurrencyService.new(
 			max = max,
 			integer = integer,
 			leaderstat = definition.Leaderstat == true,
-			segments = table.freeze({ key, name }),
+			segments = table.freeze({ key, name } :: Path.Segments),
 		}
 		defaults[name] = default
 		anyLeaderstat = anyLeaderstat or definition.Leaderstat == true
@@ -260,48 +278,42 @@ function CurrencyService.new(
 	local self: Internal = {
 		Changed = Signal.new(),
 		_data = data,
+		_key = key,
+		_defaults = defaults,
 		_currencies = currencies,
 		_stats = {},
 		_ownedFolders = {},
 		_dirtyStats = {},
 		_statInterval = statInterval,
 		_statElapsed = 0,
-		_connections = {},
+		_trove = Trove.new(),
 	}
 
-	table.insert(
-		self._connections,
-		data:ObservePlayers(function(player)
-			for _, currency in currencies do
-				sanitize(self, player, currency)
-			end
-			if not anyLeaderstat then
-				return nil
-			end
-			setupLeaderstats(self, player)
-			return function()
-				teardownLeaderstats(self, player)
-			end
-		end)
-	)
+	self._trove:Add(data:ObservePlayers(function(player)
+		repairContainer(self, player)
+		for _, currency in currencies do
+			sanitize(self, player, currency)
+		end
+		if not anyLeaderstat then
+			return nil
+		end
+		setupLeaderstats(self, player)
+		return function()
+			teardownLeaderstats(self, player)
+		end
+	end))
 
 	if anyLeaderstat then
-		table.insert(
-			self._connections,
-			RunService.Heartbeat:Connect(function(deltaTime: number)
-				self._statElapsed += deltaTime
-				if self._statElapsed >= self._statInterval and next(self._dirtyStats) ~= nil then
-					self._statElapsed = 0
-					flushStats(self)
-				end
-			end)
-		)
-		table.insert(
-			self._connections,
-			Players.PlayerRemoving:Connect(function(player)
-				self._dirtyStats[player] = nil
-			end)
-		)
+		self._trove:Connect(RunService.Heartbeat, function(deltaTime: number)
+			self._statElapsed += deltaTime
+			if self._statElapsed >= self._statInterval and next(self._dirtyStats) ~= nil then
+				self._statElapsed = 0
+				flushStats(self)
+			end
+		end)
+		self._trove:Connect(Players.PlayerRemoving, function(player: Player)
+			self._dirtyStats[player] = nil
+		end)
 	end
 
 	return (setmetatable(self, CurrencyService) :: any) :: CurrencyService
@@ -353,7 +365,12 @@ end
 	Adds several currencies at once ({ Coins = 50, Gems = 1 }). Every amount is validated
 	before anything changes. Returns false when the data isn't loaded.
 ]=]
-function CurrencyService.AddMany(self: Internal, player: Player, amounts: { [string]: number }, reason: string?): boolean
+function CurrencyService.AddMany(
+	self: Internal,
+	player: Player,
+	amounts: { [string]: number },
+	reason: string?
+): boolean
 	local plan: { { currency: Currency, balance: number, amount: number } } = {}
 	for name, amount in amounts do
 		local currency = getCurrency(self, name)
@@ -365,7 +382,14 @@ function CurrencyService.AddMany(self: Internal, player: Player, amounts: { [str
 		table.insert(plan, { currency = currency, balance = balance, amount = amount })
 	end
 	for _, step in plan do
-		write(self, player, step.currency, step.balance, math.min(step.balance + step.amount, step.currency.max), reason)
+		write(
+			self,
+			player,
+			step.currency,
+			step.balance,
+			math.min(step.balance + step.amount, step.currency.max),
+			reason
+		)
 	end
 	return true
 end
@@ -389,7 +413,12 @@ end
 	Spends several currencies at once ({ Coins = 1000, Gems = 5 }). Either every cost is paid
 	or nothing changes.
 ]=]
-function CurrencyService.SpendMany(self: Internal, player: Player, costs: { [string]: number }, reason: string?): boolean
+function CurrencyService.SpendMany(
+	self: Internal,
+	player: Player,
+	costs: { [string]: number },
+	reason: string?
+): boolean
 	local plan: { { currency: Currency, balance: number, amount: number } } = {}
 	for name, amount in costs do
 		local currency = getCurrency(self, name)
@@ -424,10 +453,7 @@ function CurrencyService.Set(self: Internal, player: Player, name: string, balan
 end
 
 function CurrencyService.Destroy(self: Internal)
-	for _, connection in self._connections do
-		connection:Disconnect()
-	end
-	table.clear(self._connections)
+	self._trove:Destroy()
 	for player in table.clone(self._stats) do
 		teardownLeaderstats(self, player)
 	end

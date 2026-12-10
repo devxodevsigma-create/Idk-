@@ -23,9 +23,17 @@ local Loader = {}
 
 local INIT_WARN_SECONDS = 5
 
-type Entry = { name: string, module: any }
+type Entry = { name: string, key: string, module: any }
 
-local function getMethod(module: any, key: string): ((any) -> ())?
+local function traceback(message: any): string
+	return debug.traceback(tostring(message), 2)
+end
+
+local function byName(a: Entry, b: Entry): boolean
+	return a.name < b.name
+end
+
+local function getMethod(module: any, key: string): ((any) -> ...any)?
 	if type(module) ~= "table" then
 		return nil
 	end
@@ -46,15 +54,13 @@ local function collect(container: Instance, deep: boolean): { Entry }
 		if child:IsA("ModuleScript") then
 			local ok, result = pcall(require, child)
 			if ok then
-				table.insert(entries, { name = child:GetFullName(), module = result })
+				table.insert(entries, { name = child:GetFullName(), key = child.Name, module = result })
 			else
 				warn(`[NovaKit.Loader] failed to require {child:GetFullName()}: {result}`)
 			end
 		end
 	end
-	table.sort(entries, function(a, b)
-		return a.name < b.name
-	end)
+	table.sort(entries, byName)
 	return entries
 end
 
@@ -64,14 +70,20 @@ local function runInit(entry: Entry)
 		return
 	end
 	local finished = false
+	local watchdogRan = false
 	local watchdog = task.delay(INIT_WARN_SECONDS, function()
+		watchdogRan = true
 		if not finished then
-			warn(`[NovaKit.Loader] {entry.name} Init is still running after {INIT_WARN_SECONDS}s; Init should not yield`)
+			warn(
+				`[NovaKit.Loader] {entry.name} Init is still running after {INIT_WARN_SECONDS}s; Init should not yield`
+			)
 		end
 	end)
-	local ok, err = xpcall(init, debug.traceback, entry.module)
+	local ok, err = xpcall(init, traceback, entry.module)
 	finished = true
-	task.cancel(watchdog)
+	if not watchdogRan then
+		task.cancel(watchdog)
+	end
 	if not ok then
 		warn(`[NovaKit.Loader] {entry.name} Init failed: {err}`)
 	end
@@ -83,7 +95,7 @@ local function runStart(entry: Entry)
 		return
 	end
 	task.spawn(function()
-		local ok, err = xpcall(start, debug.traceback, entry.module)
+		local ok, err = xpcall(start, traceback, entry.module)
 		if not ok then
 			warn(`[NovaKit.Loader] {entry.name} Start failed: {err}`)
 		end
@@ -105,11 +117,9 @@ function Loader.Run(source: Instance | { [string]: any }, deep: boolean?): { [st
 	else
 		entries = {}
 		for name, module in source :: { [string]: any } do
-			table.insert(entries, { name = name, module = module })
+			table.insert(entries, { name = name, key = name, module = module })
 		end
-		table.sort(entries, function(a, b)
-			return a.name < b.name
-		end)
+		table.sort(entries, byName)
 	end
 
 	for _, entry in entries do
@@ -119,12 +129,11 @@ function Loader.Run(source: Instance | { [string]: any }, deep: boolean?): { [st
 		runStart(entry)
 	end
 
-	local byName = {}
+	local modules = {}
 	for _, entry in entries do
-		local shortName = string.match(entry.name, "[^%.]+$") or entry.name
-		byName[shortName] = entry.module
+		modules[entry.key] = entry.module
 	end
-	return byName
+	return modules
 end
 
 return Loader

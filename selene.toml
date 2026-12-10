@@ -1,0 +1,2 @@
+std = "roblox-lite"
+exclude = ["src/**/Packages/**"]
