@@ -56,9 +56,11 @@ describe("harness", function()
 			removed = player
 		end)
 		local player = H.addPlayer("Alice")
+		H.wait() -- handlers may be deferred
 		expect(added):toBe(player)
 		expect(#Players:GetPlayers()):toBe(1)
 		H.removePlayer(player)
+		H.wait()
 		expect(removed):toBe(player)
 		expect(player.Parent):toBeNil()
 		a:Disconnect()

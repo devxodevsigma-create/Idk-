@@ -268,7 +268,7 @@ function H.runAll()
 			end
 			H.task.wait(1)
 		end, CLEANUP_TIMEOUT)
-		H.signalBehavior = "Immediate"
+		H.signalBehavior = H.defaultSignalBehavior
 
 		if result.ok and cleanup.ok and #H.errors == 0 then
 			passed += 1

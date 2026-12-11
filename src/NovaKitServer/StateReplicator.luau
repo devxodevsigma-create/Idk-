@@ -173,7 +173,7 @@ function StateReplicator.new(channel: string, options: Options?): StateReplicato
 		_records = {},
 		_requested = {},
 		_dirty = {},
-		_trove = Trove.new(),
+		_trove = Trove.new() :: any, -- the old type solver can't match Trove's generic methods to themselves
 	}
 
 	self._trove:Add(Net.OnServerEvent(remoteName, { Net.OneOf({ "ready" }) }, function(player)

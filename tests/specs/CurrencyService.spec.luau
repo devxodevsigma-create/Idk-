@@ -213,6 +213,46 @@ describe("CurrencyService safety", function()
 		expect(Currency:Get(player, "Coins")):toBe(10)
 	end)
 
+	it("AddMany and SpendMany keep changes that listeners make while they run", function()
+		-- A listener that reacts to the first currency in a batch by changing another one must
+		-- not have its change overwritten by the rest of the batch. Which currency is written
+		-- first isn't specified, so the listener boosts "the other one" and the test checks totals.
+		local Currency, player, Data = setup({ Coins = {}, Gems = {} })
+		Currency:AddMany(player, { Coins = 500, Gems = 5 })
+		local other = { Coins = "Gems", Gems = "Coins" }
+		local boosted = false
+		Currency.Changed:Connect(function(changedPlayer, name, _, _, reason)
+			if reason == "Batch" and not boosted then
+				boosted = true
+				Currency:Add(changedPlayer, other[name], 10, "Bonus")
+			end
+		end)
+		local function total()
+			return Currency:Get(player, "Coins") + Currency:Get(player, "Gems")
+		end
+
+		expect(Currency:SpendMany(player, { Coins = 100, Gems = 1 }, "Batch")):toBe(true)
+		expect(boosted):toBe(true)
+		expect(total()):toBe(505 - 101 + 10)
+
+		boosted = false
+		expect(Currency:AddMany(player, { Coins = 100, Gems = 1 }, "Batch")):toBe(true)
+		expect(boosted):toBe(true)
+		expect(total()):toBe(414 + 101 + 10)
+
+		-- The same through a DataService listener on the balances.
+		local reacted = false
+		Data:OnChanged("Currencies", function(changedPlayer)
+			if not reacted then
+				reacted = true
+				Currency:Add(changedPlayer, "Coins", 7, "Listener")
+			end
+		end)
+		expect(Currency:SpendMany(player, { Coins = 1, Gems = 1 })):toBe(true)
+		expect(reacted):toBe(true)
+		expect(total()):toBe(525 - 2 + 7)
+	end)
+
 	it("keeps up with very frequent transactions", function()
 		local Currency, player = setup()
 		local started = H.cpuClock()
@@ -314,6 +354,13 @@ describe("CurrencyService leaderstats", function()
 		H.wait(1)
 		expect(coins.Value):toBe(50)
 		expect(updates <= 3):toBe(true) -- about 0.8s of changes, refreshed every 0.5s
+
+		Currency:AddMany(player, { Coins = 25, Gems = 1 })
+		H.wait(1)
+		expect(coins.Value):toBe(75)
+		Currency:SpendMany(player, { Coins = 70, Gems = 1 })
+		H.wait(1)
+		expect(coins.Value):toBe(5)
 	end)
 
 	it("adds to an existing leaderstats folder and leaves it in place", function()

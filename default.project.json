@@ -8,6 +8,9 @@
       },
       "NovaCoop": {
         "$path": "src/NovaCoop"
+      },
+      "Shared": {
+        "$path": "examples/coop/Shared"
       }
     },
     "ServerScriptService": {

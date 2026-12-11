@@ -60,6 +60,7 @@ describe("parts and characters", function()
 			died = true
 		end)
 		H.killCharacter(player)
+		H.wait() -- engine event handlers may be deferred
 		expect(died):toBe(true)
 	end)
 
@@ -84,9 +85,11 @@ describe("tags", function()
 		part:AddTag("Thing")
 		expect(#added):toBe(0) -- not in the game yet
 		part.Parent = workspace
+		H.wait() -- engine event handlers may be deferred
 		expect(added[1]):toBe(part)
 		expect(CollectionService:GetTagged("Thing")[1]):toBe(part)
 		part:Destroy()
+		H.wait()
 		expect(removed[1]):toBe(part)
 		expect(#CollectionService:GetTagged("Thing")):toBe(0)
 	end)
@@ -94,6 +97,7 @@ end)
 
 describe("engine events", function()
 	it("delivers prompt triggers to the client at once and to the server after latency", function()
+		H.latency = 0.2 -- longer than the frame waited for deferred handlers
 		local player = H.addPlayer()
 		local client = H.client(player)
 		local other = H.client(H.addPlayer())
@@ -117,9 +121,10 @@ describe("engine events", function()
 		local clientLog = client.require(clientModule)
 		local otherLog = other.require(clientModule)
 		H.triggerPrompt(player, prompt)
+		H.wait()
 		expect(#clientLog):toBe(1)
 		expect(#log):toBe(0)
-		H.wait(0.1)
+		H.wait(0.25)
 		expect(log[1]):toBe("server:" .. player.Name)
 		expect(#otherLog):toBe(0)
 		clientModule:Destroy()

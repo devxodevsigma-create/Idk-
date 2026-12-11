@@ -48,7 +48,7 @@ local function getMethod(module: any, key: string): ((any) -> ...any)?
 end
 
 local function collect(container: Instance, deep: boolean): { Entry }
-	local candidates = if deep then container:GetDescendants() else container:GetChildren()
+	local candidates: { Instance } = if deep then container:GetDescendants() else container:GetChildren()
 	local entries: { Entry } = {}
 	for _, child in candidates do
 		if child:IsA("ModuleScript") then
