@@ -256,6 +256,7 @@ function H.runAll()
 		H.kicks = {}
 		H.latency = 1 / 64
 		H._cleanups = {}
+		H.resetWorld()
 
 		local result = runInThread(test.body, TEST_TIMEOUT)
 		local cleanup = runInThread(function()

@@ -64,6 +64,274 @@ local function typeShim(value)
 	return kind
 end
 
+-- Vector3 and CFrame ----------------------------------------------------------------------
+-- Immutable value types with the parts of the Roblox API the toolkit and specs use.
+
+local Vector3Meta = {}
+local Vector3Methods = {}
+
+local function vec(x, y, z)
+	local v = setmetatable({ _x = x, _y = y, _z = z }, Vector3Meta)
+	kinds[v] = "Vector3"
+	return v
+end
+
+local function isVector(value)
+	return kinds[value] == "Vector3"
+end
+
+Vector3Meta.__index = function(v, key)
+	if key == "X" then
+		return rawget(v, "_x")
+	elseif key == "Y" then
+		return rawget(v, "_y")
+	elseif key == "Z" then
+		return rawget(v, "_z")
+	elseif key == "Magnitude" then
+		return math.sqrt(v._x * v._x + v._y * v._y + v._z * v._z)
+	elseif key == "Unit" then
+		local m = math.sqrt(v._x * v._x + v._y * v._y + v._z * v._z)
+		if m == 0 then
+			return vec(0 / 0, 0 / 0, 0 / 0)
+		end
+		return vec(v._x / m, v._y / m, v._z / m)
+	end
+	local method = Vector3Methods[key]
+	if method then
+		return method
+	end
+	error(`{tostring(key)} is not a valid member of Vector3`, 2)
+end
+Vector3Meta.__newindex = function(_, key)
+	error(`{tostring(key)} cannot be assigned to`, 2)
+end
+Vector3Meta.__add = function(a, b)
+	return vec(a._x + b._x, a._y + b._y, a._z + b._z)
+end
+Vector3Meta.__sub = function(a, b)
+	return vec(a._x - b._x, a._y - b._y, a._z - b._z)
+end
+Vector3Meta.__mul = function(a, b)
+	if type(a) == "number" then
+		return vec(a * b._x, a * b._y, a * b._z)
+	elseif type(b) == "number" then
+		return vec(a._x * b, a._y * b, a._z * b)
+	end
+	return vec(a._x * b._x, a._y * b._y, a._z * b._z)
+end
+Vector3Meta.__div = function(a, b)
+	if type(b) == "number" then
+		return vec(a._x / b, a._y / b, a._z / b)
+	end
+	return vec(a._x / b._x, a._y / b._y, a._z / b._z)
+end
+Vector3Meta.__unm = function(a)
+	return vec(-a._x, -a._y, -a._z)
+end
+Vector3Meta.__eq = function(a, b)
+	return a._x == b._x and a._y == b._y and a._z == b._z
+end
+Vector3Meta.__tostring = function(v)
+	return `{v._x}, {v._y}, {v._z}`
+end
+
+function Vector3Methods.Dot(a, b)
+	return a._x * b._x + a._y * b._y + a._z * b._z
+end
+function Vector3Methods.Cross(a, b)
+	return vec(a._y * b._z - a._z * b._y, a._z * b._x - a._x * b._z, a._x * b._y - a._y * b._x)
+end
+function Vector3Methods.Lerp(a, b, t)
+	return a + (b - a) * t
+end
+function Vector3Methods.Abs(a)
+	return vec(math.abs(a._x), math.abs(a._y), math.abs(a._z))
+end
+function Vector3Methods.FuzzyEq(a, b, epsilon)
+	return (a - b).Magnitude <= (epsilon or 1e-5)
+end
+
+local Vector3API = {
+	new = function(x, y, z)
+		return vec(x or 0, y or 0, z or 0)
+	end,
+}
+Vector3API.zero = vec(0, 0, 0)
+Vector3API.one = vec(1, 1, 1)
+Vector3API.xAxis = vec(1, 0, 0)
+Vector3API.yAxis = vec(0, 1, 0)
+Vector3API.zAxis = vec(0, 0, 1)
+H.isVector = isVector
+
+-- CFrame: position p and row-major rotation matrix r (9 numbers).
+local CFrameMeta = {}
+local CFrameMethods = {}
+
+local function cframe(px, py, pz, r)
+	local cf = setmetatable({ _p = { px, py, pz }, _r = r }, CFrameMeta)
+	kinds[cf] = "CFrame"
+	return cf
+end
+
+local IDENTITY = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }
+
+local function matMul(a, b)
+	local out = table.create(9)
+	for row = 0, 2 do
+		for col = 0, 2 do
+			out[row * 3 + col + 1] = a[row * 3 + 1] * b[col + 1] + a[row * 3 + 2] * b[3 + col + 1] + a[row * 3 + 3] * b[6 + col + 1]
+		end
+	end
+	return out
+end
+
+local function rotate(r, x, y, z)
+	return r[1] * x + r[2] * y + r[3] * z, r[4] * x + r[5] * y + r[6] * z, r[7] * x + r[8] * y + r[9] * z
+end
+
+local function transpose(r)
+	return { r[1], r[4], r[7], r[2], r[5], r[8], r[3], r[6], r[9] }
+end
+
+CFrameMeta.__index = function(cf, key)
+	local p, r = rawget(cf, "_p"), rawget(cf, "_r")
+	if key == "Position" or key == "p" then
+		return vec(p[1], p[2], p[3])
+	elseif key == "X" then
+		return p[1]
+	elseif key == "Y" then
+		return p[2]
+	elseif key == "Z" then
+		return p[3]
+	elseif key == "LookVector" then
+		return vec(-r[3], -r[6], -r[9])
+	elseif key == "RightVector" then
+		return vec(r[1], r[4], r[7])
+	elseif key == "UpVector" then
+		return vec(r[2], r[5], r[8])
+	elseif key == "Rotation" then
+		return cframe(0, 0, 0, r)
+	end
+	local method = CFrameMethods[key]
+	if method then
+		return method
+	end
+	error(`{tostring(key)} is not a valid member of CFrame`, 2)
+end
+CFrameMeta.__newindex = function(_, key)
+	error(`{tostring(key)} cannot be assigned to`, 2)
+end
+CFrameMeta.__mul = function(a, b)
+	if isVector(b) then
+		local x, y, z = rotate(a._r, b._x, b._y, b._z)
+		return vec(x + a._p[1], y + a._p[2], z + a._p[3])
+	end
+	local x, y, z = rotate(a._r, b._p[1], b._p[2], b._p[3])
+	return cframe(x + a._p[1], y + a._p[2], z + a._p[3], matMul(a._r, b._r))
+end
+CFrameMeta.__add = function(a, v)
+	return cframe(a._p[1] + v._x, a._p[2] + v._y, a._p[3] + v._z, a._r)
+end
+CFrameMeta.__sub = function(a, v)
+	return cframe(a._p[1] - v._x, a._p[2] - v._y, a._p[3] - v._z, a._r)
+end
+CFrameMeta.__eq = function(a, b)
+	for i = 1, 3 do
+		if a._p[i] ~= b._p[i] then
+			return false
+		end
+	end
+	for i = 1, 9 do
+		if a._r[i] ~= b._r[i] then
+			return false
+		end
+	end
+	return true
+end
+CFrameMeta.__tostring = function(cf)
+	return table.concat({ cf._p[1], cf._p[2], cf._p[3], table.unpack(cf._r) }, ", ")
+end
+
+function CFrameMethods.Inverse(cf)
+	local t = transpose(cf._r)
+	local x, y, z = rotate(t, -cf._p[1], -cf._p[2], -cf._p[3])
+	return cframe(x, y, z, t)
+end
+function CFrameMethods.PointToObjectSpace(cf, v)
+	return CFrameMethods.Inverse(cf) * v
+end
+function CFrameMethods.PointToWorldSpace(cf, v)
+	return cf * v
+end
+function CFrameMethods.VectorToObjectSpace(cf, v)
+	return vec(rotate(transpose(cf._r), v._x, v._y, v._z))
+end
+function CFrameMethods.VectorToWorldSpace(cf, v)
+	return vec(rotate(cf._r, v._x, v._y, v._z))
+end
+function CFrameMethods.ToObjectSpace(cf, other)
+	return CFrameMethods.Inverse(cf) * other
+end
+function CFrameMethods.ToWorldSpace(cf, other)
+	return cf * other
+end
+function CFrameMethods.GetComponents(cf)
+	return cf._p[1], cf._p[2], cf._p[3], table.unpack(cf._r)
+end
+-- Position is interpolated exactly; rotation snaps at the end (enough for the specs).
+function CFrameMethods.Lerp(a, b, t)
+	local p = vec(a._p[1], a._p[2], a._p[3]):Lerp(vec(b._p[1], b._p[2], b._p[3]), t)
+	return cframe(p._x, p._y, p._z, if t >= 1 then b._r else a._r)
+end
+
+local function axisRotation(axis, angle)
+	local c, s = math.cos(angle), math.sin(angle)
+	if axis == "x" then
+		return { 1, 0, 0, 0, c, -s, 0, s, c }
+	elseif axis == "y" then
+		return { c, 0, s, 0, 1, 0, -s, 0, c }
+	end
+	return { c, -s, 0, s, c, 0, 0, 0, 1 }
+end
+
+local function lookAt(at, target, up)
+	up = up or vec(0, 1, 0)
+	local look = (target - at).Unit
+	local right = look:Cross(up).Unit
+	local up2 = right:Cross(look)
+	return cframe(at._x, at._y, at._z, { right._x, up2._x, -look._x, right._y, up2._y, -look._y, right._z, up2._z, -look._z })
+end
+
+local CFrameAPI = {
+	new = function(...)
+		local count = select("#", ...)
+		local a, b = ...
+		if count == 0 then
+			return cframe(0, 0, 0, IDENTITY)
+		elseif count == 1 then
+			return cframe(a._x, a._y, a._z, IDENTITY)
+		elseif count == 2 then
+			return lookAt(a, b)
+		elseif count == 3 then
+			local x, y, z = ...
+			return cframe(x, y, z, IDENTITY)
+		end
+		local x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22 = ...
+		return cframe(x, y, z, { r00, r01, r02, r10, r11, r12, r20, r21, r22 })
+	end,
+	Angles = function(rx, ry, rz)
+		return cframe(0, 0, 0, matMul(matMul(axisRotation("x", rx), axisRotation("y", ry)), axisRotation("z", rz)))
+	end,
+	fromEulerAnglesYXZ = function(rx, ry, rz)
+		return cframe(0, 0, 0, matMul(matMul(axisRotation("y", ry), axisRotation("x", rx)), axisRotation("z", rz)))
+	end,
+	lookAt = lookAt,
+}
+CFrameAPI.fromEulerAnglesXYZ = CFrameAPI.Angles
+CFrameAPI.identity = cframe(0, 0, 0, IDENTITY)
+
+local VALUE_KINDS = { Vector3 = true, CFrame = true, EnumItem = true, DateTime = true }
+
 -- Output ---------------------------------------------------------------------------------
 
 local function joinArgs(...)
@@ -382,8 +650,29 @@ function fireSignal(signal, ...)
 	end
 end
 
+-- Fires for server listeners and for `player`'s client only (engine events such as
+-- ProximityPrompt.Triggered reach the server and the client of the player who caused them).
+local function fireFor(signal, player, ...)
+	for _, connection in table.clone(signal._connections) do
+		local ctx = connection._context
+		if connection.Connected and (ctx == nil or ctx.kind ~= "client" or ctx.player == player) then
+			invoke(connection, ...)
+		end
+	end
+end
+
+-- Fires only for listeners in contexts accepted by `accept(ctx)`.
+local function fireWhere(signal, accept, ...)
+	for _, connection in table.clone(signal._connections) do
+		if connection.Connected and accept(connection._context) then
+			invoke(connection, ...)
+		end
+	end
+end
+
 H.newSignal = newSignal
 H.fireSignal = fireSignal
+H.fireFor = fireFor
 
 -- Instances ------------------------------------------------------------------------------
 
@@ -419,9 +708,10 @@ local function defineClass(name, superName, spec)
 		events = {},
 		callbacks = {},
 		onConnect = {},
+		computed = {},
 	}
 	if super then
-		for _, field in { "isA", "propNames", "defaults", "propTypes", "readOnly", "methods", "events", "callbacks", "onConnect" } do
+		for _, field in { "isA", "propNames", "defaults", "propTypes", "readOnly", "methods", "events", "callbacks", "onConnect", "computed" } do
 			for key, value in super[field] do
 				class[field][key] = value
 			end
@@ -445,6 +735,9 @@ local function defineClass(name, superName, spec)
 	end
 	for event, hook in spec.onConnect or {} do
 		class.onConnect[event] = hook
+	end
+	for prop, accessors in spec.computed or {} do
+		class.computed[prop] = accessors
 	end
 	classes[name] = class
 	return class
@@ -498,6 +791,19 @@ local function findChild(instance, name)
 	return nil
 end
 
+local tagsMoved -- (instance, nowInGame) defined with CollectionService below
+
+local function inGame(instance)
+	local node = instance
+	while node ~= nil do
+		if node == game then
+			return true
+		end
+		node = state[node].props.Parent
+	end
+	return false
+end
+
 local function setParent(instance, newParent, level)
 	local st = state[instance]
 	if st.parentLocked then
@@ -527,6 +833,7 @@ local function setParent(instance, newParent, level)
 	if oldParent == newParent then
 		return
 	end
+	local wasInGame = game ~= nil and inGame(instance)
 	if oldParent ~= nil then
 		local siblings = state[oldParent].children
 		local index = table.find(siblings, instance)
@@ -551,15 +858,33 @@ local function setParent(instance, newParent, level)
 	if propSignal then
 		fireSignal(propSignal)
 	end
+	if tagsMoved and game ~= nil then
+		local nowInGame = inGame(instance)
+		if nowInGame ~= wasInGame then
+			tagsMoved(instance, nowInGame)
+		end
+	end
 end
 
 function InstanceMeta.__index(instance, key)
 	local st = state[instance]
 	local class = st.class
+	local computed = class.computed[key]
+	if computed then
+		return computed.get(instance, st)
+	end
 	if class.propNames[key] then
 		if key == "LocalPlayer" then
 			local ctx = contextAt(2)
 			return if ctx and ctx.kind == "client" then ctx.player else nil
+		end
+		local overlays = st.clientProps
+		if overlays then
+			local ctx = contextAt(2)
+			local overlay = ctx and overlays[ctx]
+			if overlay and overlay[key] ~= nil then
+				return overlay[key].value
+			end
 		end
 		return st.props[key]
 	end
@@ -614,6 +939,14 @@ function InstanceMeta.__newindex(instance, key, value)
 		setParent(instance, value, 2)
 		return
 	end
+	local computed = class.computed[key]
+	if computed then
+		if computed.set == nil then
+			error(`Unable to assign property {key}. Property is read only`, 2)
+		end
+		computed.set(instance, st, value)
+		return
+	end
 	if class.callbacks[key] then
 		if value ~= nil and type(value) ~= "function" then
 			error(`{key} must be a function`, 2)
@@ -631,6 +964,21 @@ function InstanceMeta.__newindex(instance, key, value)
 		error("Unable to assign property Name. string expected, got nil", 2)
 	end
 	value = checkPropertyType(key, class.propTypes[key], value)
+	-- A client changing a property of an instance it did not create only changes its own copy
+	-- (Roblox does not replicate it); the next server write to that property replaces it.
+	local ctx = contextAt(2)
+	if ctx and ctx.kind == "client" and st.owner ~= ctx then
+		st.clientProps = st.clientProps or {}
+		local overlay = st.clientProps[ctx] or {}
+		st.clientProps[ctx] = overlay
+		overlay[key] = { value = value }
+		return
+	end
+	if st.clientProps then
+		for _, overlay in st.clientProps do
+			overlay[key] = nil
+		end
+	end
 	local old = st.props[key]
 	st.props[key] = value
 	if old ~= value then
@@ -847,6 +1195,68 @@ function InstanceMethods.GetAttributeChangedSignal(self, name)
 	return signal
 end
 
+local tagAdded, tagRemoved = {}, {}
+
+local function tagSignal(list, tag)
+	local signal = list[tag]
+	if signal == nil then
+		signal = newSignal(tag)
+		list[tag] = signal
+	end
+	return signal
+end
+
+function InstanceMethods.AddTag(self, tag)
+	local st = state[self]
+	st.tags = st.tags or {}
+	if st.tags[tag] then
+		return
+	end
+	st.tags[tag] = true
+	if inGame(self) and tagAdded[tag] then
+		fireSignal(tagAdded[tag], self)
+	end
+end
+
+function InstanceMethods.RemoveTag(self, tag)
+	local st = state[self]
+	if not (st.tags and st.tags[tag]) then
+		return
+	end
+	st.tags[tag] = nil
+	if inGame(self) and tagRemoved[tag] then
+		fireSignal(tagRemoved[tag], self)
+	end
+end
+
+function InstanceMethods.HasTag(self, tag)
+	local tags = state[self].tags
+	return tags ~= nil and tags[tag] == true
+end
+
+function InstanceMethods.GetTags(self)
+	local list = {}
+	for tag in state[self].tags or {} do
+		table.insert(list, tag)
+	end
+	return list
+end
+
+tagsMoved = function(instance, nowInGame)
+	local list = { instance }
+	for _, descendant in InstanceMethods.GetDescendants(instance) do
+		table.insert(list, descendant)
+	end
+	for _, item in list do
+		for tag in state[item].tags or {} do
+			local signal = if nowInGame then tagAdded[tag] else tagRemoved[tag]
+			if signal then
+				fireSignal(signal, item)
+			end
+		end
+	end
+end
+
 defineClass("Instance", nil, {
 	props = {
 		Name = { default = "Instance", type = "string" },
@@ -869,10 +1279,191 @@ defineClass("Instance", nil, {
 
 defineClass("Folder", "Instance", { creatable = true })
 defineClass("Configuration", "Instance", { creatable = true })
-defineClass("PVInstance", "Instance", {})
-defineClass("Model", "PVInstance", { creatable = true })
-defineClass("BasePart", "PVInstance", {})
+defineClass("PVInstance", "Instance", {
+	methods = {
+		GetPivot = function(self)
+			local st = state[self]
+			if st.class.isA.BasePart then
+				return st.props.CFrame
+			end
+			local primary = st.props.PrimaryPart
+			if primary then
+				return state[primary].props.CFrame
+			end
+			if st.props.WorldPivot then
+				return st.props.WorldPivot
+			end
+			for _, descendant in InstanceMethods.GetDescendants(self) do
+				if state[descendant].class.isA.BasePart then
+					return state[descendant].props.CFrame
+				end
+			end
+			return CFrameAPI.identity
+		end,
+		PivotTo = function(self, target)
+			local st = state[self]
+			if st.class.isA.BasePart then
+				self.CFrame = target
+				return
+			end
+			local delta = target * self:GetPivot():Inverse()
+			for _, descendant in InstanceMethods.GetDescendants(self) do
+				if state[descendant].class.isA.BasePart then
+					descendant.CFrame = delta * state[descendant].props.CFrame
+				end
+			end
+			if st.props.PrimaryPart == nil then
+				st.props.WorldPivot = target
+			end
+		end,
+	},
+})
+defineClass("Model", "PVInstance", {
+	creatable = true,
+	props = { PrimaryPart = { type = "Instance" }, WorldPivot = {} },
+})
+defineClass("BasePart", "PVInstance", {
+	props = {
+		CFrame = { default = CFrameAPI.identity },
+		Size = { default = Vector3API.new(4, 1, 2) },
+		Anchored = { default = false, type = "boolean" },
+		CanCollide = { default = true, type = "boolean" },
+		CanTouch = { default = true, type = "boolean" },
+		CanQuery = { default = true, type = "boolean" },
+		Transparency = { default = 0, type = "number" },
+	},
+	computed = {
+		Position = {
+			get = function(_, st)
+				return st.props.CFrame.Position
+			end,
+			set = function(instance, st, value)
+				instance.CFrame = CFrameAPI.new(value) * st.props.CFrame.Rotation
+			end,
+		},
+	},
+})
 defineClass("Part", "BasePart", { creatable = true })
+defineClass("MeshPart", "BasePart", { creatable = true })
+defineClass("Attachment", "Instance", {
+	creatable = true,
+	props = { CFrame = { default = CFrameAPI.identity } },
+	computed = {
+		Position = {
+			get = function(_, st)
+				return st.props.CFrame.Position
+			end,
+			set = function(instance, st, value)
+				instance.CFrame = CFrameAPI.new(value) * st.props.CFrame.Rotation
+			end,
+		},
+		WorldCFrame = {
+			get = function(_, st)
+				local parent = st.props.Parent
+				if parent and state[parent].class.isA.BasePart then
+					return state[parent].props.CFrame * st.props.CFrame
+				end
+				return st.props.CFrame
+			end,
+		},
+		WorldPosition = {
+			get = function(instance)
+				return instance.WorldCFrame.Position
+			end,
+		},
+	},
+})
+defineClass("Humanoid", "Instance", {
+	creatable = true,
+	props = {
+		MaxHealth = { default = 100, type = "number" },
+		WalkSpeed = { default = 16, type = "number" },
+	},
+	computed = {
+		Health = {
+			get = function(_, st)
+				return st.health or 100
+			end,
+			set = function(instance, st, value)
+				local maxHealth = st.props.MaxHealth
+				local new = math.clamp(value, 0, maxHealth)
+				st.health = new
+				if st.events.HealthChanged then
+					fireSignal(st.events.HealthChanged, new)
+				end
+				if new <= 0 and not st.dead then
+					st.dead = true
+					fireSignal(instance.Died)
+				end
+			end,
+		},
+		RootPart = {
+			get = function(_, st)
+				local parent = st.props.Parent
+				return parent and findChild(parent, "HumanoidRootPart")
+			end,
+		},
+	},
+	methods = {
+		TakeDamage = function(self, amount)
+			self.Health = self.Health - amount
+		end,
+	},
+	events = { "Died", "HealthChanged" },
+})
+defineClass("ProximityPrompt", "Instance", {
+	creatable = true,
+	props = {
+		ActionText = { default = "Interact", type = "string" },
+		ObjectText = { default = "", type = "string" },
+		HoldDuration = { default = 0, type = "number" },
+		MaxActivationDistance = { default = 10, type = "number" },
+		RequiresLineOfSight = { default = true, type = "boolean" },
+		Enabled = { default = true, type = "boolean" },
+		ClickablePrompt = { default = true, type = "boolean" },
+		KeyboardKeyCode = {},
+		GamepadKeyCode = {},
+		Style = {},
+		Exclusivity = {},
+		UIOffset = {},
+	},
+	events = {
+		"Triggered",
+		"TriggerEnded",
+		"PromptButtonHoldBegan",
+		"PromptButtonHoldEnded",
+		"PromptShown",
+		"PromptHidden",
+	},
+})
+defineClass("ClickDetector", "Instance", {
+	creatable = true,
+	props = {
+		MaxActivationDistance = { default = 32, type = "number" },
+		CursorIcon = { default = "", type = "string" },
+	},
+	events = { "MouseClick", "RightMouseClick", "MouseHoverEnter", "MouseHoverLeave" },
+})
+defineClass("TeleportOptions", "Instance", {
+	creatable = true,
+	props = {
+		ReservedServerId = { default = "", type = "string" },
+		VipServerId = { default = "", type = "string" },
+		ServerInstanceId = { default = "", type = "string" },
+		ForcePublicServer = { default = false, type = "boolean" },
+		-- deprecated by Roblox, kept so old code still runs
+		ReservedServerAccessCode = { default = "", type = "string" },
+		ShouldReserveServer = { default = false, type = "boolean" },
+	},
+	methods = {
+		SetTeleportData = function(self, data)
+			state[self].teleportData = H.serialize(data)
+		end,
+		GetTeleportData = function(self)
+			return state[self].teleportData
+		end,
+	},
+})
 defineClass("LuaSourceContainer", "Instance", {})
 defineClass("ModuleScript", "LuaSourceContainer", {})
 defineClass("BaseScript", "LuaSourceContainer", { props = { Enabled = { default = true, type = "boolean" } } })
@@ -907,7 +1498,7 @@ local function serialize(value, seen)
 		return value
 	end
 	local special = kinds[value]
-	if special == "Instance" then
+	if special == "Instance" or VALUE_KINDS[special] then
 		return value
 	elseif special ~= nil then
 		error(`[harness] cannot send {special} through a remote`, 0)
@@ -1147,6 +1738,9 @@ defineClass("Player", "Instance", {
 		Character = { type = "Instance" },
 	},
 	methods = {
+		GetJoinData = function(self)
+			return H.serialize(state[self].joinData or {})
+		end,
 		Kick = function(self, message)
 			local st = state[self]
 			if st.kickMessage ~= nil then
@@ -1187,7 +1781,12 @@ defineClass("Players", "Instance", {
 			end
 			return nil
 		end,
-		GetPlayerFromCharacter = function()
+		GetPlayerFromCharacter = function(self, character)
+			for _, child in state[self].children do
+				if state[child].class.isA.Player and state[child].props.Character == character then
+					return child
+				end
+			end
 			return nil
 		end,
 	},
@@ -1295,6 +1894,129 @@ defineClass("HttpService", "Instance", {
 	},
 })
 
+local function newTeleportConfig()
+	return {
+		reserveErrors = 0, -- the next N ReserveServer calls error
+		asyncErrors = 0, -- the next N TeleportAsync calls error
+		initFailures = {}, -- [userId] = { result = "Flooded", message = "...", count = n }
+		leaveDelay = 0.5, -- seconds until a successfully teleported player leaves the server
+		log = {}, -- one entry per TeleportAsync call that started a teleport
+		reserved = 0,
+	}
+end
+H.teleport = newTeleportConfig()
+
+defineClass("TeleportService", "Instance", {
+	methods = {
+		ReserveServer = function(_self, placeId)
+			if type(placeId) ~= "number" then
+				error("Unable to cast value to std::string", 2)
+			end
+			task.wait(0.1)
+			local config = H.teleport
+			if config.reserveErrors > 0 then
+				config.reserveErrors -= 1
+				error("HTTP 500 (Internal Server Error)", 0)
+			end
+			config.reserved += 1
+			return `code-{config.reserved}`, `server-{config.reserved}`
+		end,
+		TeleportAsync = function(self, placeId, players, options)
+			if type(players) ~= "table" or #players == 0 then
+				error("TeleportAsync: players must be a non-empty array of Players", 2)
+			end
+			task.wait(0.1)
+			local config = H.teleport
+			if config.asyncErrors > 0 then
+				config.asyncErrors -= 1
+				error("HTTP 503 (Service Unavailable)", 0)
+			end
+			local serverId = if options then options.ReservedServerId else ""
+			table.insert(config.log, {
+				placeId = placeId,
+				players = table.clone(players),
+				serverId = serverId,
+				data = if options then options:GetTeleportData() else nil,
+				time = clock.now,
+			})
+			for _, player in players do
+				local failure = config.initFailures[player.UserId]
+				if failure and (failure.count or 1) > 0 then
+					failure.count = (failure.count or 1) - 1
+					task.delay(0.2, function()
+						fireFor(
+							getEvent(self, "TeleportInitFailed"),
+							player,
+							player,
+							H.Enum.TeleportResult[failure.result or "Failure"],
+							failure.message or "Teleport failed",
+							placeId,
+							options
+						)
+					end)
+				else
+					task.delay(config.leaveDelay, H.removePlayer, player)
+				end
+			end
+			return { PrivateServerId = `server-for-{serverId}`, ReservedServerAccessCode = "" }
+		end,
+	},
+	events = { "TeleportInitFailed", "LocalPlayerArrivedFromTeleport" },
+})
+
+defineClass("ProximityPromptService", "Instance", {
+	props = { Enabled = { default = true, type = "boolean" }, MaxPromptsVisible = { default = 16, type = "number" } },
+	events = {
+		"PromptTriggered",
+		"PromptTriggerEnded",
+		"PromptButtonHoldBegan",
+		"PromptButtonHoldEnded",
+		"PromptShown",
+		"PromptHidden",
+	},
+})
+
+defineClass("CollectionService", "Instance", {
+	methods = {
+		AddTag = function(_self, instance, tag)
+			InstanceMethods.AddTag(instance, tag)
+		end,
+		RemoveTag = function(_self, instance, tag)
+			InstanceMethods.RemoveTag(instance, tag)
+		end,
+		HasTag = function(_self, instance, tag)
+			return InstanceMethods.HasTag(instance, tag)
+		end,
+		GetTags = function(_self, instance)
+			return InstanceMethods.GetTags(instance)
+		end,
+		GetTagged = function(_self, tag)
+			local list = {}
+			for _, descendant in InstanceMethods.GetDescendants(game) do
+				if InstanceMethods.HasTag(descendant, tag) then
+					table.insert(list, descendant)
+				end
+			end
+			return list
+		end,
+		GetInstanceAddedSignal = function(_self, tag)
+			return tagSignal(tagAdded, tag)
+		end,
+		GetInstanceRemovedSignal = function(_self, tag)
+			return tagSignal(tagRemoved, tag)
+		end,
+	},
+})
+
+defineClass("Workspace", "Model", {
+	props = { CurrentCamera = { type = "Instance" } },
+	methods = {
+		GetServerTimeNow = function()
+			return BASE_EPOCH + clock.now
+		end,
+	},
+})
+
 local closeCallbacks = {}
 local services = {}
 
@@ -1316,6 +2038,8 @@ local SERVICE_NAMES = {
 	"DataStoreService",
 	"MessagingService",
 	"HttpService",
+	"TeleportService",
+	"ProximityPromptService",
 }
 
 for _, name in SERVICE_NAMES do
@@ -1346,6 +2070,8 @@ defineClass("DataModel", "Instance", {
 		JobId = { default = "", readOnly = true },
 		PlaceVersion = { default = 0, readOnly = true },
 		CreatorId = { default = 0, readOnly = true },
+		PrivateServerId = { default = "", readOnly = true },
+		PrivateServerOwnerId = { default = 0, readOnly = true },
 	},
 	methods = {
 		GetService = function(_self, name)
@@ -1386,6 +2112,10 @@ local InstanceAPI = {
 			error(`Unable to create an Instance of type "{tostring(className)}"`, 2)
 		end
 		local instance = newInstance(className)
+		local ctx = contextAt(2)
+		if ctx and ctx.kind == "client" then
+			state[instance].owner = ctx
+		end
 		if parent ~= nil then
 			setParent(instance, parent, 2)
 		end
@@ -1408,6 +2138,10 @@ local Enum = setmetatable({}, {
 		return enumType
 	end,
 })
+
+H.Enum = Enum
+H.Vector3 = Vector3API
+H.CFrame = CFrameAPI
 
 local function newDateTime(seconds)
 	local value = { UnixTimestamp = math.floor(seconds), UnixTimestampMillis = math.floor(seconds * 1000) }
@@ -1511,6 +2245,8 @@ local function newContext(kind, player)
 	env.type = typeShim
 	env.Instance = InstanceAPI
 	env.Enum = Enum
+	env.Vector3 = Vector3API
+	env.CFrame = CFrameAPI
 	env.DateTime = DateTimeShim
 	env.warn = warnShim
 	env.print = printShim
@@ -1620,11 +2356,13 @@ end
 
 local nextUserId = 1000
 
-function H.addPlayer(name, userId)
+-- options.joinData: what player:GetJoinData() returns (e.g. { TeleportData = ..., SourcePlaceId = ... }).
+function H.addPlayer(name, userId, options)
 	nextUserId += 1
 	userId = userId or nextUserId
 	local player = newInstance("Player")
 	local st = state[player]
+	st.joinData = options and options.joinData
 	st.props.Name = name or `Player{userId}`
 	st.props.DisplayName = st.props.Name
 	st.props.UserId = userId
@@ -1639,6 +2377,170 @@ function H.removePlayer(player)
 	end
 	fireSignal(getEvent(Players, "PlayerRemoving"), player)
 	setParent(player, nil, 1)
+	local character = state[player].props.Character
+	if character then
+		fireSignal(getEvent(player, "CharacterRemoving"), character)
+		state[player].props.Character = nil
+		InstanceMethods.Destroy(character)
+	end
+end
+
+local function toVector(position)
+	if position == nil then
+		return Vector3API.new(0, 3, 0)
+	elseif isVector(position) then
+		return position
+	end
+	return Vector3API.new(position[1], position[2], position[3])
+end
+H.vec = toVector
+
+-- Gives `player` a character (Model with HumanoidRootPart and Humanoid) at `position`
+-- (a Vector3 or { x, y, z }), replacing any previous one.
+function H.spawnCharacter(player, position)
+	local old = state[player].props.Character
+	if old then
+		fireSignal(getEvent(player, "CharacterRemoving"), old)
+		InstanceMethods.Destroy(old)
+	end
+	local character = newInstance("Model")
+	character.Name = state[player].props.Name
+	local root = newInstance("Part")
+	root.Name = "HumanoidRootPart"
+	root.Size = Vector3API.new(2, 2, 1)
+	root.CFrame = CFrameAPI.new(toVector(position))
+	setParent(root, character, 1)
+	character.PrimaryPart = root
+	local humanoid = newInstance("Humanoid")
+	setParent(humanoid, character, 1)
+	state[player].props.Character = character
+	setParent(character, workspace, 1)
+	fireSignal(getEvent(player, "CharacterAdded"), character)
+	return character
+end
+
+function H.moveCharacter(player, position)
+	local character = state[player].props.Character
+	assert(character, "[harness] player has no character")
+	character:PivotTo(CFrameAPI.new(toVector(position)))
+end
+
+function H.characterPosition(player)
+	local character = state[player].props.Character
+	return character and character:GetPivot().Position
+end
+
+function H.killCharacter(player)
+	local character = state[player].props.Character
+	assert(character, "[harness] player has no character")
+	findChild(character, "Humanoid").Health = 0
+end
+
+-- A BasePart in workspace. options: { position = {x,y,z}|Vector3, size = {x,y,z}|Vector3, name, parent, cframe }
+function H.part(options)
+	options = options or {}
+	local part = newInstance("Part")
+	part.Name = options.name or "Part"
+	part.Anchored = true
+	if options.size then
+		part.Size = toVector(options.size)
+	end
+	part.CFrame = options.cframe or CFrameAPI.new(toVector(options.position or { 0, 0, 0 }))
+	setParent(part, options.parent or workspace, 1)
+	return part
+end
+
+-- Engine events ---------------------------------------------------------------------------------
+-- The engine raises these on the server and on the acting player's client. The client sees the
+-- event at once; the server sees it after the network delay, like a real round trip.
+
+local function isServerContext(ctx)
+	return ctx == nil or ctx.kind ~= "client"
+end
+
+local function clientOf(player)
+	return function(ctx)
+		return ctx ~= nil and ctx.kind == "client" and ctx.player == player
+	end
+end
+
+-- Fires `instance[eventName]` for server listeners only (no network delay).
+function H.serverFire(instance, eventName, ...)
+	fireWhere(getEvent(instance, eventName), isServerContext, ...)
+end
+
+-- Fires `instance[eventName]` for `player`'s client listeners only.
+function H.clientFire(player, instance, eventName, ...)
+	fireWhere(getEvent(instance, eventName), clientOf(player), ...)
+end
+
+local function engineEvent(player, instance, eventName, serviceEvent)
+	local promptService = services.ProximityPromptService
+	H.clientFire(player, instance, eventName, player)
+	if serviceEvent then
+		fireWhere(getEvent(promptService, serviceEvent), clientOf(player), instance, player)
+	end
+	task.delay(H.latency, function()
+		if state[player].props.Parent ~= Players then
+			return
+		end
+		H.serverFire(instance, eventName, player)
+		if serviceEvent then
+			fireWhere(getEvent(promptService, serviceEvent), isServerContext, instance, player)
+		end
+	end)
+end
+
+-- `player` presses a ProximityPrompt with HoldDuration 0. Returns false if it is disabled for them.
+function H.triggerPrompt(player, prompt)
+	if not prompt.Enabled then -- read in the server context: the real enabled state
+		return false
+	end
+	engineEvent(player, prompt, "Triggered", "PromptTriggered")
+	engineEvent(player, prompt, "TriggerEnded", "PromptTriggerEnded")
+	return true
+end
+
+-- `player` holds a prompt's button for `seconds`, yielding meanwhile. It triggers only when held
+-- for the full HoldDuration.
+function H.holdPrompt(player, prompt, seconds)
+	if not prompt.Enabled then
+		return false
+	end
+	engineEvent(player, prompt, "PromptButtonHoldBegan", "PromptButtonHoldBegan")
+	local duration = prompt.HoldDuration
+	if seconds >= duration then
+		task.wait(duration)
+		engineEvent(player, prompt, "Triggered", "PromptTriggered")
+		task.wait(seconds - duration)
+		engineEvent(player, prompt, "TriggerEnded", "PromptTriggerEnded")
+	else
+		task.wait(seconds)
+	end
+	engineEvent(player, prompt, "PromptButtonHoldEnded", "PromptButtonHoldEnded")
+	return true
+end
+
+-- `player` clicks a ClickDetector.
+function H.click(player, detector)
+	engineEvent(player, detector, "MouseClick", nil)
+end
+
+-- Sets read-only DataModel properties such as PlaceId or PrivateServerId.
+function H.setGameProperty(name, value)
+	state[game].props[name] = value
+end
+
+-- Restores the world between tests (Test.luau calls this before each test).
+function H.resetWorld()
+	H.teleport = newTeleportConfig()
+	H.isStudio = true
+	state[game].props.PlaceId = 0
+	state[game].props.PrivateServerId = ""
+	state[game].props.PrivateServerOwnerId = 0
+	for _, child in InstanceMethods.GetChildren(workspace) do
+		InstanceMethods.Destroy(child)
+	end
 end
 
 function H.kickMessage(player)
