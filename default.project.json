@@ -5,11 +5,20 @@
     "ReplicatedStorage": {
       "NovaKit": {
         "$path": "src/NovaKit"
+      },
+      "NovaCoop": {
+        "$path": "src/NovaCoop"
+      },
+      "Shared": {
+        "$path": "examples/coop/Shared"
       }
     },
     "ServerScriptService": {
       "NovaKitServer": {
         "$path": "src/NovaKitServer"
+      },
+      "NovaCoopServer": {
+        "$path": "src/NovaCoopServer"
       },
       "Example": {
         "$path": "examples/basic/server"

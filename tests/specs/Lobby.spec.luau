@@ -1,0 +1,507 @@
+--!nocheck
+local ServerScriptService = game:GetService("ServerScriptService")
+local Players = game:GetService("Players")
+local LobbyService = require(ServerScriptService.NovaCoopServer.LobbyService)
+local Teleport = require(ServerScriptService.NovaCoopServer.Teleport)
+
+local PLACE = 777
+local INSIDE_ZONE = { 0, 3, 0 }
+local OUTSIDE = { 100, 3, 0 }
+
+-- A lobby model: Zone (10x10x10 around the origin), Inside pad within it, Exit far away.
+local function makeLobby(name, attributes, offset)
+	offset = offset or 0
+	local model = Instance.new("Model")
+	model.Name = name or "Elevator"
+	H.part({ name = "Zone", position = { offset, 5, 0 }, size = { 10, 10, 10 }, parent = model })
+	H.part({ name = "Exit", position = { offset + 50, 0, 0 }, size = { 6, 1, 6 }, parent = model })
+	for key, value in attributes or {} do
+		model:SetAttribute(key, value)
+	end
+	model.Parent = workspace
+	model:AddTag("NovaLobby")
+	return model
+end
+
+local function newService(config)
+	Teleport.Simulate = false
+	Teleport.RetryDelay = 0.2
+	config = config or {}
+	config.PlaceId = config.PlaceId or PLACE
+	local service = LobbyService.new(config)
+	service:Start()
+	H.onCleanup(function()
+		service:Destroy()
+		Teleport.Simulate = nil
+	end)
+	return service
+end
+
+local function spawnAt(position, name)
+	local player = H.addPlayer(name)
+	H.spawnCharacter(player, position)
+	return player
+end
+
+local function notices(player)
+	local list = {}
+	for _, entry in H.sent do
+		if entry.player == player and entry.name == "NovaCoopLobbyNotice" then
+			table.insert(list, { entry.args[1], entry.args[2] })
+		end
+	end
+	return list
+end
+
+local function lastNotice(player)
+	local list = notices(player)
+	return list[#list]
+end
+
+local function command(player, ...)
+	H.fireServer(player, game:GetService("ReplicatedStorage").NovaKitNet.NovaCoopLobby, ...)
+	H.wait(0.1)
+end
+
+describe("joining and configuring", function()
+	it("makes the first player leader and starts the countdown", function()
+		makeLobby()
+		local service = newService()
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		local lobby = service:GetLobby("Elevator")
+		expect(lobby.State):toBe("Configuring")
+		expect(lobby.Leader):toBe(leader)
+		expect(lobby.Members):toEqual({ leader })
+		expect(lobby.DepartAt - workspace:GetServerTimeNow()):toBeCloseTo(18, 0.5)
+	end)
+
+	it("keeps others out until the leader confirms, then lets them in", function()
+		makeLobby()
+		local service = newService()
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		local waiting = spawnAt(INSIDE_ZONE)
+		H.wait(0.5)
+		expect(#service:GetLobby("Elevator").Members):toBe(1)
+		expect(lastNotice(waiting)):toEqual({ "Rejected", "Configuring" })
+		expect(#notices(waiting)):toBe(1) -- told once, not every check
+		expect(service:Confirm(leader, 3)):toBe(true)
+		H.wait(0.3)
+		local lobby = service:GetLobby("Elevator")
+		expect(lobby.State):toBe("Open")
+		expect(lobby.Capacity):toBe(3)
+		expect(lobby.Members):toEqual({ leader, waiting })
+	end)
+
+	it("only lets the leader confirm a size within the limits", function()
+		makeLobby()
+		local service = newService()
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		local other = H.addPlayer()
+		expect(service:Confirm(other, 2)):toBe(false)
+		expect(service:Confirm(leader, 0)):toBe(false)
+		expect(service:Confirm(leader, 7)):toBe(false)
+		expect(service:Confirm(leader, 2.5)):toBe(false)
+		expect(service:Confirm(leader, 6)):toBe(true)
+		expect(service:Confirm(leader, 2)):toBe(false) -- already confirmed
+	end)
+
+	it("refuses players when the party is full and admits them when a spot frees up", function()
+		makeLobby()
+		local service = newService({ FullDepartureDelay = 30 })
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		service:Confirm(leader, 2)
+		local second = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		local third = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		expect(lastNotice(third)):toEqual({ "Rejected", "Full" })
+		H.moveCharacter(second, OUTSIDE)
+		H.wait(0.3)
+		expect(service:GetLobby("Elevator").Members):toEqual({ leader, third })
+	end)
+
+	it("can open at once without confirmation", function()
+		makeLobby()
+		local service = newService({ RequireConfirmation = false, MaxCapacity = 4 })
+		spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		local lobby = service:GetLobby("Elevator")
+		expect(lobby.State):toBe("Open")
+		expect(lobby.Capacity):toBe(4)
+		spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		expect(#lobby.Members):toBe(2)
+	end)
+
+	it("can start the countdown at confirmation instead", function()
+		makeLobby()
+		local service = newService({ CountdownStart = "Confirmed" })
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(30)
+		local lobby = service:GetLobby("Elevator")
+		expect(lobby.State):toBe("Configuring")
+		expect(lobby.DepartAt):toBeNil()
+		service:Confirm(leader, 4)
+		expect(lobby.DepartAt - workspace:GetServerTimeNow()):toBeCloseTo(18, 0.1)
+	end)
+
+	it("applies CanJoin and keeps a refused player out until they step out", function()
+		makeLobby()
+		local allow = false
+		local service = newService({
+			RequireConfirmation = false,
+			CanJoin = function(_player, _lobby)
+				return allow, "LevelTooLow"
+			end,
+		})
+		local player = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		expect(lastNotice(player)):toEqual({ "Rejected", "LevelTooLow" })
+		allow = true
+		H.wait(0.5)
+		expect(service:GetLobbyOf(player)):toBeNil()
+		H.moveCharacter(player, OUTSIDE)
+		H.wait(0.3)
+		H.moveCharacter(player, INSIDE_ZONE)
+		H.wait(0.3)
+		expect(service:GetLobbyOf(player)):toBe(service:GetLobby("Elevator"))
+	end)
+
+	it("moves joining players onto the Inside pad", function()
+		local model = makeLobby()
+		H.part({ name = "Inside", position = { 0, 0, 0 }, size = { 8, 1, 8 }, parent = model })
+		newService()
+		local player = spawnAt({ 4, 8, 4 })
+		H.wait(0.3)
+		local position = H.characterPosition(player)
+		expect(position.Y):toBeCloseTo(3.5)
+		expect(math.abs(position.X) <= 3 and math.abs(position.Z) <= 3):toBe(true)
+	end)
+
+	it("reads per-lobby attributes", function()
+		makeLobby("Pad", { LobbyId = "Chapter2", PlaceId = 999, MaxCapacity = 2, Countdown = 10 })
+		local service = newService()
+		local lobby = service:GetLobby("Chapter2")
+		expect(lobby.PlaceId):toBe(999)
+		expect(lobby.MaxCapacity):toBe(2)
+		expect(lobby.Countdown):toBe(10)
+	end)
+
+	it("supports several lobbies, each with its own party", function()
+		makeLobby("A", nil, 0)
+		makeLobby("B", nil, 200)
+		local service = newService()
+		local a = spawnAt({ 0, 3, 0 })
+		local b = spawnAt({ 200, 3, 0 })
+		H.wait(0.3)
+		expect(service:GetLobby("A").Leader):toBe(a)
+		expect(service:GetLobby("B").Leader):toBe(b)
+	end)
+end)
+
+describe("leaving", function()
+	it("moves a player who leaves to the Exit and keeps them out until they step out", function()
+		makeLobby()
+		local service = newService({ LeaveWhenOutsideZone = false })
+		local player = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		command(player, "Leave")
+		expect(service:GetLobbyOf(player)):toBeNil()
+		expect(H.characterPosition(player).X):toBeCloseTo(50, 3)
+		expect(lastNotice(player)):toEqual({ "Left", "Requested" })
+	end)
+
+	it("does not rejoin a player who pressed Leave while standing in the zone", function()
+		local model = makeLobby()
+		model.Exit:Destroy()
+		local service = newService()
+		local player = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		service:Leave(player)
+		H.wait(1)
+		expect(service:GetLobbyOf(player)):toBeNil()
+	end)
+
+	it("removes members who walk out, die or disconnect", function()
+		makeLobby()
+		local service = newService({ RequireConfirmation = false })
+		local walker = spawnAt(INSIDE_ZONE)
+		local dier = spawnAt(INSIDE_ZONE)
+		local quitter = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		local left = {}
+		service.PlayerLeft:Connect(function(_, player, reason)
+			left[player] = reason
+		end)
+		H.moveCharacter(walker, OUTSIDE)
+		H.killCharacter(dier)
+		H.removePlayer(quitter)
+		H.wait(0.3)
+		expect(left[walker]):toBe("LeftZone")
+		expect(left[dier]):toBe("Died")
+		expect(left[quitter]):toBe("Disconnected")
+		expect(#service:GetLobby("Elevator").Members):toBe(0)
+	end)
+
+	it("hands leadership to the longest-waiting member", function()
+		makeLobby()
+		local service = newService({ RequireConfirmation = false })
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		local second = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		local third = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		local changes = {}
+		service.LeaderChanged:Connect(function(_, newLeader)
+			table.insert(changes, newLeader)
+		end)
+		H.removePlayer(leader)
+		H.wait(0.3)
+		expect(service:GetLobby("Elevator").Leader):toBe(second)
+		expect(changes):toEqual({ second })
+		expect(service:TransferLeader(third, second)):toBe(false) -- only the leader can
+		expect(service:TransferLeader(second, third)):toBe(true)
+		expect(service:GetLobby("Elevator").Leader):toBe(third)
+	end)
+
+	it("resets an empty lobby", function()
+		makeLobby()
+		local service = newService()
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		service:Confirm(leader, 4)
+		H.moveCharacter(leader, OUTSIDE)
+		H.wait(0.3)
+		local lobby = service:GetLobby("Elevator")
+		expect(lobby.State):toBe("Idle")
+		expect(lobby.Leader):toBeNil()
+		expect(lobby.Capacity):toBeNil()
+		expect(lobby.DepartAt):toBeNil()
+		local next = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		expect(lobby.Leader):toBe(next)
+		expect(lobby.State):toBe("Configuring")
+	end)
+end)
+
+describe("departure", function()
+	it("sends a full confirmed party early, together, with the party data", function()
+		makeLobby()
+		local service = newService({
+			TeleportData = function(party)
+				return { Difficulty = "Hard", Size = #party.Members }
+			end,
+		})
+		local departing = nil
+		service.PartyDeparting:Connect(function(_, party)
+			departing = party
+		end)
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		service:Confirm(leader, 2)
+		local friend = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		expect(service:GetLobby("Elevator").DepartAt - workspace:GetServerTimeNow()):toBeCloseTo(3, 0.3)
+		H.wait(3.5)
+		expect(departing.Members):toEqual({ leader, friend })
+		local entry = H.teleport.log[1]
+		expect(entry.placeId):toBe(PLACE)
+		expect(entry.players):toEqual({ leader, friend })
+		expect(entry.serverId):toBe(departing.ServerId)
+		local party = entry.data.NovaCoopParty
+		expect(party.Id):toBe(departing.Id)
+		expect(party.Leader):toBe(leader.UserId)
+		expect(party.Members):toEqual({ leader.UserId, friend.UserId })
+		expect(party.Capacity):toBe(2)
+		expect(party.ServerId):toBe(departing.ServerId)
+		expect(entry.data.Custom):toEqual({ Difficulty = "Hard", Size = 2 })
+		H.wait(1)
+		expect(leader.Parent):toBeNil()
+		expect(service:GetLobby("Elevator").State):toBe("Idle")
+	end)
+
+	it("departs when the countdown ends with whoever is there", function()
+		makeLobby()
+		local service = newService()
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		service:Confirm(leader, 4)
+		spawnAt(INSIDE_ZONE)
+		H.wait(16)
+		expect(#H.teleport.log):toBe(0)
+		H.wait(2.5)
+		expect(#H.teleport.log):toBe(1)
+		expect(#H.teleport.log[1].players):toBe(2)
+	end)
+
+	it("goes back to the normal countdown if a full party loses a member", function()
+		makeLobby()
+		local service = newService({ FullDepartureDelay = 5 })
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		service:Confirm(leader, 2)
+		local friend = spawnAt(INSIDE_ZONE)
+		H.wait(1)
+		H.moveCharacter(friend, OUTSIDE)
+		H.wait(6)
+		expect(#H.teleport.log):toBe(0)
+		expect(service:GetLobby("Elevator").State):toBe("Open")
+	end)
+
+	it("does not let members leave once the party is departing", function()
+		makeLobby()
+		local service = newService()
+		local results = nil
+		service.PartyDeparting:Connect(function(lobby, party)
+			results = { lobby.State, service:Leave(party.Members[1]) }
+		end)
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		service:Confirm(leader, 1)
+		H.wait(4)
+		expect(results):toEqual({ "Departing", false })
+	end)
+
+	it("lets the leader start early only when allowed", function()
+		makeLobby()
+		newService({ RequireConfirmation = false })
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		command(leader, "Start")
+		H.wait(0.5)
+		expect(#H.teleport.log):toBe(0)
+	end)
+
+	it("starts at the leader's request when AllowLeaderStart is on", function()
+		makeLobby()
+		newService({ RequireConfirmation = false, AllowLeaderStart = true })
+		local leader = spawnAt(INSIDE_ZONE)
+		local member = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		command(member, "Start")
+		H.wait(0.5)
+		expect(#H.teleport.log):toBe(0)
+		command(leader, "Start")
+		H.wait(0.5)
+		expect(#H.teleport.log):toBe(1)
+	end)
+
+	it("moves everyone to the Exit and resets when the teleport fails", function()
+		makeLobby()
+		local service = newService()
+		local failure = nil
+		service.DepartureFailed:Connect(function(_, party, message)
+			failure = { party = party, message = message }
+		end)
+		H.teleport.asyncErrors = 100
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		service:Confirm(leader, 1)
+		H.wait(5)
+		expect(failure.message):toContain("503")
+		expect(lastNotice(leader)[1]):toBe("TeleportFailed")
+		expect(H.characterPosition(leader).X):toBeCloseTo(50, 3)
+		expect(service:GetLobby("Elevator").State):toBe("Idle")
+		expect(leader.Parent):toBe(Players)
+		-- they can walk back in and try again
+		H.moveCharacter(leader, INSIDE_ZONE)
+		H.wait(0.3)
+		expect(service:GetLobby("Elevator").Leader):toBe(leader)
+	end)
+
+	it("brings back a player whose own teleport fails later", function()
+		makeLobby()
+		local service = newService()
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		service:Confirm(leader, 2)
+		local unlucky = spawnAt(INSIDE_ZONE)
+		H.teleport.initFailures[unlucky.UserId] = { result = "GameFull", count = 1 }
+		H.wait(4.5)
+		expect(leader.Parent):toBeNil()
+		expect(unlucky.Parent):toBe(Players)
+		expect(lastNotice(unlucky)[1]):toBe("TeleportFailed")
+		expect(H.characterPosition(unlucky).X):toBeCloseTo(50, 3)
+		expect(service:GetLobbyOf(unlucky)):toBeNil()
+	end)
+
+	it("simulates the departure in Studio", function()
+		makeLobby()
+		local service = newService()
+		Teleport.Simulate = true
+		local departed = nil
+		service.PartyDeparted:Connect(function(_, _, result)
+			departed = result
+		end)
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		service:Confirm(leader, 1)
+		H.wait(3.5)
+		expect(departed.Simulated):toBe(true)
+		expect(lastNotice(leader)[1]):toBe("Simulated")
+		expect(H.characterPosition(leader).X):toBeCloseTo(50, 3)
+		expect(#H.teleport.log):toBe(0)
+	end)
+end)
+
+describe("LobbyClient", function()
+	local function joinWithClient(position)
+		local player = spawnAt(position)
+		local client = H.client(player)
+		local LobbyClient = client.require("ReplicatedStorage.NovaCoop.Client.LobbyClient")
+		return player, LobbyClient
+	end
+
+	it("mirrors lobbies and the player's own lobby", function()
+		makeLobby()
+		newService()
+		local player, LobbyClient = joinWithClient(INSIDE_ZONE)
+		local seen = {}
+		LobbyClient.ObserveMyLobby(function(lobby)
+			table.insert(seen, if lobby then lobby.State else "none")
+		end)
+		H.wait(0.5)
+		expect(LobbyClient.GetLobby("Elevator").Leader):toBe(player.UserId)
+		expect(LobbyClient.IsLeader()):toBe(true)
+		expect(LobbyClient.TimeLeft(LobbyClient.GetMyLobby())):toBeCloseTo(17.7, 0.5)
+		LobbyClient.Confirm(3)
+		H.wait(0.3)
+		expect(LobbyClient.GetMyLobby().Capacity):toBe(3)
+		LobbyClient.Leave()
+		H.wait(0.3)
+		expect(LobbyClient.GetMyLobby()):toBeNil()
+		expect(seen):toEqual({ "none", "Configuring", "Open", "none" })
+	end)
+
+	it("delivers notices", function()
+		makeLobby()
+		newService()
+		spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		local _, LobbyClient = joinWithClient(INSIDE_ZONE)
+		local got = nil
+		LobbyClient.Notice:Connect(function(kind, detail)
+			got = { kind, detail }
+		end)
+		H.wait(0.5)
+		expect(got):toEqual({ "Rejected", "Configuring" })
+	end)
+
+	it("ignores commands with bad arguments", function()
+		makeLobby()
+		local service = newService()
+		local leader = spawnAt(INSIDE_ZONE)
+		H.wait(0.3)
+		command(leader, "Confirm", "lots")
+		command(leader, "Explode")
+		command(leader, "Confirm", 0 / 0)
+		expect(service:GetLobby("Elevator").State):toBe("Configuring")
+		command(leader, "Confirm", 2)
+		expect(service:GetLobby("Elevator").State):toBe("Open")
+	end)
+end)

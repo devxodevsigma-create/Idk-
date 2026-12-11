@@ -1,0 +1,20 @@
+{
+  "name": "NovaCoop-Example-Lobby",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "NovaKit": { "$path": "../../src/NovaKit" },
+      "NovaCoop": { "$path": "../../src/NovaCoop" }
+    },
+    "ServerScriptService": {
+      "NovaKitServer": { "$path": "../../src/NovaKitServer" },
+      "NovaCoopServer": { "$path": "../../src/NovaCoopServer" },
+      "LobbyExample": { "$path": "Lobby/Server" }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "LobbyExample": { "$path": "Lobby/Client" }
+      }
+    }
+  }
+}

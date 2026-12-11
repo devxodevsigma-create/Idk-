@@ -24,6 +24,13 @@ be used on its own.
 | `Loader` | Both | Requires a folder of modules, runs every `Init`, then every `Start` |
 | `Path`, `Storable` | Both | Path parsing; "can a DataStore save this value?" checks |
 
+**NovaCoop** (`src/NovaCoop`, `src/NovaCoopServer`) builds multiplayer co-op games on NovaKit:
+physical party lobbies with reserved-server teleports, game sessions with replay and return to
+the lobby, chapters, objectives, stats and milestones, and press, hold, repeat and timing
+interactions. It creates no maps, UI or effects: your assets connect to its APIs and events.
+Guide and examples: [docs/NovaCoop.md](docs/NovaCoop.md) and [`examples/coop`](examples/coop)
+(a lobby place and a game place).
+
 - Full API: [docs/API.md](docs/API.md)
 - Decisions, dependencies, known issues, next phase: [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md)
 - End-of-phase review: [docs/PHASE1_REVIEW.md](docs/PHASE1_REVIEW.md)
@@ -216,9 +223,15 @@ src/NovaKit/              → ReplicatedStorage.NovaKit
 src/NovaKitServer/        → ServerScriptService.NovaKitServer
   DataService, CurrencyService, StateReplicator
   Packages/                 ProfileStore (vendored, unmodified)
+src/NovaCoop/             → ReplicatedStorage.NovaCoop
+  ProgressDefinition, TimingMath, World
+  Client/                   LobbyClient, SessionClient, ProgressionClient, InteractionClient
+src/NovaCoopServer/       → ServerScriptService.NovaCoopServer
+  LobbyService, Session, Progression, Interaction, Teleport, SharedState
 examples/basic/           example game (server + client)
+examples/coop/            NovaCoop example: lobby place and game place (Rojo projects)
 tests/                    harness, specs and runner
-docs/                     API reference, project state, phase review
+docs/                     API reference, project state, phase review, NovaCoop guide
 ```
 
 ## Dependencies

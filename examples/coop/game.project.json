@@ -1,0 +1,21 @@
+{
+  "name": "NovaCoop-Example-Game",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "NovaKit": { "$path": "../../src/NovaKit" },
+      "NovaCoop": { "$path": "../../src/NovaCoop" },
+      "Shared": { "$path": "Shared" }
+    },
+    "ServerScriptService": {
+      "NovaKitServer": { "$path": "../../src/NovaKitServer" },
+      "NovaCoopServer": { "$path": "../../src/NovaCoopServer" },
+      "GameExample": { "$path": "Game/Server" }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "GameExample": { "$path": "Game/Client" }
+      }
+    }
+  }
+}
