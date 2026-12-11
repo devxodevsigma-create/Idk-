@@ -516,6 +516,7 @@ function Session.Start(self: Session)
 	assert(active == nil, "[NovaCoop.Session] another Session is already running")
 	active = self
 	self._started = true
+	Net.Event(NOTICE_REMOTE) -- exists before any client waits for it
 	self._shared = SharedState.new(CHANNEL, {
 		State = self.State,
 		Round = 0,

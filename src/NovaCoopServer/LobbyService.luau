@@ -629,6 +629,7 @@ function LobbyService.Start(self: LobbyService)
 	assert(active == nil, "[NovaCoop.LobbyService] another LobbyService is already running")
 	active = self
 	self._started = true
+	Net.Event(NOTICE_REMOTE) -- exists before any client waits for it
 	self._shared = SharedState.new(CHANNEL, { Lobbies = {} }, { Everyone = true })
 
 	local connections = self._connections
