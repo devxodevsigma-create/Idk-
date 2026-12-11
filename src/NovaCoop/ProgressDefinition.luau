@@ -100,14 +100,16 @@ export type Milestone = {
 	Data: { [string]: any }?,
 }
 
-export type StatSpec = { Scope: StatScope?, Default: number?, Min: number?, Max: number? }
+-- Input types. Scope and Mode are plain strings here so a definition written in strict mode
+-- type-checks (Luau widens string literals inside nested arrays); new() validates them.
+export type StatSpec = { Scope: string?, Default: number?, Min: number?, Max: number? }
 export type ObjectiveSpec = {
 	Id: string,
 	Text: string?,
 	Target: number?,
 	Stat: string?,
-	Mode: ObjectiveMode?,
-	Scope: ObjectiveScope?,
+	Mode: string?, -- ObjectiveMode
+	Scope: string?, -- ObjectiveScope
 	Optional: boolean?,
 	Data: { [string]: any }?,
 }
@@ -187,7 +189,7 @@ function ProgressDefinition.new(spec: Spec): Definition
 		if type(statSpec) ~= "table" then
 			fail(where, "expected a table")
 		end
-		local scope: StatScope = statSpec.Scope or "Team"
+		local scope = statSpec.Scope or "Team"
 		if scope ~= "Team" and scope ~= "Player" then
 			fail(where, `Scope must be "Team" or "Player", got {tostring(scope)}`)
 		end
@@ -203,7 +205,7 @@ function ProgressDefinition.new(spec: Spec): Definition
 		if default < min or default > max then
 			fail(where, "Default is outside Min..Max")
 		end
-		stats[name] = { Name = name, Scope = scope, Default = default, Min = min, Max = max }
+		stats[name] = { Name = name, Scope = scope :: StatScope, Default = default, Min = min, Max = max }
 	end
 
 	local chapterSpecs = spec.Chapters
@@ -252,14 +254,14 @@ function ProgressDefinition.new(spec: Spec): Definition
 					fail(objectiveWhere, `unknown stat "{tostring(statName)}"`)
 				end
 			end
-			local mode: ObjectiveMode = objectiveSpec.Mode or "Reach"
+			local mode = objectiveSpec.Mode or "Reach"
 			if mode ~= "Reach" and mode ~= "Gain" then
 				fail(objectiveWhere, `Mode must be "Reach" or "Gain", got {tostring(mode)}`)
 			end
 			if objectiveSpec.Mode ~= nil and stat == nil then
 				fail(objectiveWhere, "Mode needs a Stat")
 			end
-			local scope: ObjectiveScope = objectiveSpec.Scope or "Team"
+			local scope = objectiveSpec.Scope or "Team"
 			if scope ~= "Team" and scope ~= "Each" then
 				fail(objectiveWhere, `Scope must be "Team" or "Each", got {tostring(scope)}`)
 			end
@@ -274,8 +276,8 @@ function ProgressDefinition.new(spec: Spec): Definition
 				Text = objectiveSpec.Text,
 				Target = target,
 				Stat = statName,
-				Mode = mode,
-				Scope = scope,
+				Mode = mode :: ObjectiveMode,
+				Scope = scope :: ObjectiveScope,
 				Optional = objectiveSpec.Optional == true,
 				Data = checkData(objectiveWhere, objectiveSpec.Data),
 				Chapter = id,
@@ -330,14 +332,17 @@ function ProgressDefinition.new(spec: Spec): Definition
 		milestoneIndex[id] = milestone
 	end
 
-	local self = setmetatable({
-		Stats = stats,
-		Chapters = chapters,
-		Milestones = milestones,
-		_objectives = objectiveIndex,
-		_chapters = chapterIndex,
-		_milestones = milestoneIndex,
-	} :: Fields, ProgressDefinition)
+	local self = setmetatable(
+		{
+			Stats = stats,
+			Chapters = chapters,
+			Milestones = milestones,
+			_objectives = objectiveIndex,
+			_chapters = chapterIndex,
+			_milestones = milestoneIndex,
+		} :: Fields,
+		ProgressDefinition
+	)
 	deepFreeze(self)
 	return self
 end

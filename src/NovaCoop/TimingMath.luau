@@ -61,7 +61,10 @@ end
 --[=[ Errors if the timing settings can't make a fair round. ]=]
 function TimingMath.validate(round: Round)
 	assert(round.Period > 0, "[NovaCoop.Timing] Period must be positive")
-	assert(round.Motion == "PingPong" or round.Motion == "Loop", '[NovaCoop.Timing] Motion must be "PingPong" or "Loop"')
+	assert(
+		round.Motion == "PingPong" or round.Motion == "Loop",
+		'[NovaCoop.Timing] Motion must be "PingPong" or "Loop"'
+	)
 	assert(round.Window > 0 and round.Window <= 1, "[NovaCoop.Timing] Window must be in (0, 1]")
 	assert(round.Perfect >= 0 and round.Perfect <= round.Window, "[NovaCoop.Timing] Perfect must be in [0, Window]")
 	assert(

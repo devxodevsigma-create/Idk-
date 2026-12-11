@@ -144,9 +144,11 @@ describe("ProgressDefinition", function()
 		expect(message({ Chapters = { { Id = "A", Objectives = { { Id = "X", Mode = "Gain" } } } } })):toContain(
 			"Mode needs a Stat"
 		)
-		expect(message({ Stats = { Heat = {} }, Chapters = { { Id = "A" } }, Milestones = { { Id = "M", Stat = "Cold", At = 1 } } })):toContain(
-			'unknown stat "Cold"'
-		)
+		expect(message({
+			Stats = { Heat = {} },
+			Chapters = { { Id = "A" } },
+			Milestones = { { Id = "M", Stat = "Cold", At = 1 } },
+		})):toContain('unknown stat "Cold"')
 	end)
 end)
 
@@ -156,7 +158,12 @@ describe("chapters and objectives", function()
 		local progression = newProgression()
 		local log = record(progression)
 		progression:Start()
-		expect(names(log)):toEqual({ "Started 1", "ChapterStarted Dark", "ObjectiveStarted FindRocks", "ObjectiveStarted Warm" })
+		expect(names(log)):toEqual({
+			"Started 1",
+			"ChapterStarted Dark",
+			"ObjectiveStarted FindRocks",
+			"ObjectiveStarted Warm",
+		})
 		expect(progression:GetChapter().Id):toBe("Dark")
 		expect(progression:IsObjectiveActive("FindRocks")):toBe(true)
 		expect(progression:IsRunning()):toBe(true)
@@ -313,7 +320,12 @@ describe("chapters and objectives", function()
 		progression:Start()
 		table.clear(log)
 		progression:Progress("FindRocks", 2, player)
-		expect(names(log, { ObjectiveCompleted = true, ChapterCompleted = true, ChapterStarted = true, StatChanged = true })):toEqual({
+		expect(
+			names(
+				log,
+				{ ObjectiveCompleted = true, ChapterCompleted = true, ChapterStarted = true, StatChanged = true }
+			)
+		):toEqual({
 			"ObjectiveCompleted FindRocks",
 			"StatChanged Heat",
 			"ObjectiveCompleted Warm",

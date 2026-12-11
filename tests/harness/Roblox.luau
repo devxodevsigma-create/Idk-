@@ -179,7 +179,9 @@ local function matMul(a, b)
 	local out = table.create(9)
 	for row = 0, 2 do
 		for col = 0, 2 do
-			out[row * 3 + col + 1] = a[row * 3 + 1] * b[col + 1] + a[row * 3 + 2] * b[3 + col + 1] + a[row * 3 + 3] * b[6 + col + 1]
+			out[row * 3 + col + 1] = a[row * 3 + 1] * b[col + 1]
+				+ a[row * 3 + 2] * b[3 + col + 1]
+				+ a[row * 3 + 3] * b[6 + col + 1]
 		end
 	end
 	return out
@@ -299,7 +301,12 @@ local function lookAt(at, target, up)
 	local look = (target - at).Unit
 	local right = look:Cross(up).Unit
 	local up2 = right:Cross(look)
-	return cframe(at._x, at._y, at._z, { right._x, up2._x, -look._x, right._y, up2._y, -look._y, right._z, up2._z, -look._z })
+	return cframe(
+		at._x,
+		at._y,
+		at._z,
+		{ right._x, up2._x, -look._x, right._y, up2._y, -look._y, right._z, up2._z, -look._z }
+	)
 end
 
 local CFrameAPI = {
@@ -711,7 +718,20 @@ local function defineClass(name, superName, spec)
 		computed = {},
 	}
 	if super then
-		for _, field in { "isA", "propNames", "defaults", "propTypes", "readOnly", "methods", "events", "callbacks", "onConnect", "computed" } do
+		for _, field in
+			{
+				"isA",
+				"propNames",
+				"defaults",
+				"propTypes",
+				"readOnly",
+				"methods",
+				"events",
+				"callbacks",
+				"onConnect",
+				"computed",
+			}
+		do
 			for key, value in super[field] do
 				class[field][key] = value
 			end
@@ -896,7 +916,10 @@ function InstanceMeta.__index(instance, key)
 		return getEvent(instance, key)
 	end
 	if class.callbacks[key] then
-		error(`{key} is a callback member of {class.name}; you can only set the callback value, get is not available`, 2)
+		error(
+			`{key} is a callback member of {class.name}; you can only set the callback value, get is not available`,
+			2
+		)
 	end
 	local child = findChild(instance, key)
 	if child then

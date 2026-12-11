@@ -173,7 +173,12 @@ local function teleportWithRetries(
 	return false, lastError, nil
 end
 
-local function start(placeId: number, players: { Player }, options: TeleportOptions, attempts: number): (boolean, string?)
+local function start(
+	placeId: number,
+	players: { Player },
+	options: TeleportOptions,
+	attempts: number
+): (boolean, string?)
 	-- Mark them before yielding so nothing else (a lobby) claims them meanwhile.
 	for _, player in players do
 		local entry: Pending = { placeId = placeId, options = options, retries = 0, timeout = nil }
@@ -296,7 +301,7 @@ function Teleport.IsReservedServer(): boolean
 end
 
 TeleportService.TeleportInitFailed:Connect(
-	function(player: Player, result: Enum.TeleportResult, message: string, placeId: number, options: TeleportOptions?)
+	function(player: Player, result: Enum.TeleportResult, message: string, _placeId: number, options: TeleportOptions?)
 		local entry = pending[player]
 		if entry == nil then
 			return -- not a teleport this module started

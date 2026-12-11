@@ -103,13 +103,17 @@ describe("engine events", function()
 		prompt.Triggered:Connect(function(who)
 			table.insert(log, "server:" .. who.Name)
 		end)
-		local clientModule = H.createModule(game:GetService("ReplicatedStorage"), "PromptProbe", [[
+		local clientModule = H.createModule(
+			game:GetService("ReplicatedStorage"),
+			"PromptProbe",
+			[[
 			local log = {}
 			workspace:GetChildren()[1].ProximityPrompt.Triggered:Connect(function(who)
 				table.insert(log, who.Name)
 			end)
 			return log
-		]])
+		]]
+		)
 		local clientLog = client.require(clientModule)
 		local otherLog = other.require(clientModule)
 		H.triggerPrompt(player, prompt)
@@ -146,12 +150,16 @@ describe("engine events", function()
 		local client = H.client(player)
 		local prompt = Instance.new("ProximityPrompt")
 		prompt.Parent = H.part()
-		local module = H.createModule(game:GetService("ReplicatedStorage"), "Hider", [[
+		local module = H.createModule(
+			game:GetService("ReplicatedStorage"),
+			"Hider",
+			[[
 			return {
 				hide = function(prompt) prompt.Enabled = false end,
 				read = function(prompt) return prompt.Enabled end,
 			}
-		]])
+		]]
+		)
 		local hider = client.require(module)
 		hider.hide(prompt)
 		expect(hider.read(prompt)):toBe(false)

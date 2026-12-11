@@ -477,34 +477,37 @@ end
 
 --[=[ Creates the session. Connect to its signals, then call Start. ]=]
 function Session.new(config: Config?): Session
-	local self = setmetatable({
-		State = "Waiting" :: SessionState,
-		Round = 0,
+	local self = setmetatable(
+		{
+			State = "Waiting" :: SessionState,
+			Round = 0,
 
-		MemberAdded = Signal.new(),
-		MemberRemoved = Signal.new(),
-		LeaderChanged = Signal.new(),
-		StateChanged = Signal.new(),
-		Began = Signal.new(),
-		Ended = Signal.new(),
+			MemberAdded = Signal.new(),
+			MemberRemoved = Signal.new(),
+			LeaderChanged = Signal.new(),
+			StateChanged = Signal.new(),
+			Began = Signal.new(),
+			Ended = Signal.new(),
 
-		_settings = resolve(config),
-		_party = nil,
-		_members = {},
-		_order = 0,
-		_leader = nil,
-		_result = nil,
-		_votes = {},
-		_returning = {},
-		_observers = {},
-		_shared = nil,
-		_connections = {},
-		_teleportFailed = nil,
-		_arrivalTimer = nil,
-		_returnTimer = nil,
-		_started = false,
-		_destroyed = false,
-	} :: Fields, Session)
+			_settings = resolve(config),
+			_party = nil,
+			_members = {},
+			_order = 0,
+			_leader = nil,
+			_result = nil,
+			_votes = {},
+			_returning = {},
+			_observers = {},
+			_shared = nil,
+			_connections = {},
+			_teleportFailed = nil,
+			_arrivalTimer = nil,
+			_returnTimer = nil,
+			_started = false,
+			_destroyed = false,
+		} :: Fields,
+		Session
+	)
 	return self
 end
 

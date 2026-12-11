@@ -201,7 +201,10 @@ end
 
 local function nonNegative(value: number?, default: number, name: string): number
 	local result = if value == nil then default else value
-	assert(type(result) == "number" and result >= 0 and result < math.huge, `[NovaCoop.Interaction] {name} must be >= 0`)
+	assert(
+		type(result) == "number" and result >= 0 and result < math.huge,
+		`[NovaCoop.Interaction] {name} must be >= 0`
+	)
 	return result
 end
 
@@ -683,26 +686,32 @@ end
 --[=[ Creates an interaction. Attach it to targets with Attach or AttachTag. ]=]
 function Interaction.new(config: Config): Interaction
 	local settings = resolve(config)
-	assert((registry[settings.Id] :: any) == nil, `[NovaCoop.Interaction] an Interaction with Id "{settings.Id}" already exists`)
-	local self = setmetatable({
-		Id = settings.Id,
-		Kind = settings.Kind,
+	assert(
+		(registry[settings.Id] :: any) == nil,
+		`[NovaCoop.Interaction] an Interaction with Id "{settings.Id}" already exists`
+	)
+	local self = setmetatable(
+		{
+			Id = settings.Id,
+			Kind = settings.Kind,
 
-		Triggered = Signal.new(),
-		Started = Signal.new(),
-		Progressed = Signal.new(),
-		Cancelled = Signal.new(),
-		Rejected = Signal.new(),
+			Triggered = Signal.new(),
+			Started = Signal.new(),
+			Progressed = Signal.new(),
+			Cancelled = Signal.new(),
+			Rejected = Signal.new(),
 
-		_settings = settings,
-		_enabled = true,
-		_targets = {},
-		_disabledFor = {},
-		_cooldownUntil = {},
-		_tags = {},
-		_connections = {},
-		_destroyed = false,
-	} :: Fields, Interaction)
+			_settings = settings,
+			_enabled = true,
+			_targets = {},
+			_disabledFor = {},
+			_cooldownUntil = {},
+			_tags = {},
+			_connections = {},
+			_destroyed = false,
+		} :: Fields,
+		Interaction
+	)
 	registry[settings.Id] = self
 	listen()
 	table.insert(

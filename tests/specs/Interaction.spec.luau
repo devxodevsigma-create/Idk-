@@ -59,9 +59,13 @@ end
 
 -- Reads properties as a client sees them (local changes belong to that client VM).
 local function clientReader(client)
-	local module = H.createModule(ReplicatedStorage, "PropertyProbe", [[
+	local module = H.createModule(
+		ReplicatedStorage,
+		"PropertyProbe",
+		[[
 		return function(instance, property) return instance[property] end
-	]])
+	]]
+	)
 	H.onCleanup(function()
 		module:Destroy()
 	end)

@@ -190,7 +190,10 @@ local function resolve(config: Config): Settings
 		CanJoin = config.CanJoin,
 		TeleportData = config.TeleportData,
 	}
-	assert(settings.PlaceId == nil or isWholeNumber(settings.PlaceId), "[NovaCoop.LobbyService] PlaceId must be a place id")
+	assert(
+		settings.PlaceId == nil or isWholeNumber(settings.PlaceId),
+		"[NovaCoop.LobbyService] PlaceId must be a place id"
+	)
 	assert(isWholeNumber(settings.MinCapacity), "[NovaCoop.LobbyService] MinCapacity must be a whole number >= 1")
 	assert(
 		isWholeNumber(settings.MaxCapacity) and settings.MaxCapacity >= settings.MinCapacity,
@@ -593,29 +596,32 @@ end
 	Creates the service. Call Start to begin. Only one LobbyService can be started at a time.
 ]=]
 function LobbyService.new(config: Config): LobbyService
-	local self = setmetatable({
-		PlayerJoined = Signal.new(),
-		PlayerLeft = Signal.new(),
-		LeaderChanged = Signal.new(),
-		StateChanged = Signal.new(),
-		PartyDeparting = Signal.new(),
-		PartyDeparted = Signal.new(),
-		DepartureFailed = Signal.new(),
+	local self = setmetatable(
+		{
+			PlayerJoined = Signal.new(),
+			PlayerLeft = Signal.new(),
+			LeaderChanged = Signal.new(),
+			StateChanged = Signal.new(),
+			PartyDeparting = Signal.new(),
+			PartyDeparted = Signal.new(),
+			DepartureFailed = Signal.new(),
 
-		_settings = resolve(config),
-		_lobbies = {},
-		_byInstance = {},
-		_memberOf = {},
-		_blocked = {},
-		_rejected = {},
-		_departed = {},
-		_shared = nil,
-		_connections = {},
-		_teleportFailed = nil,
-		_elapsed = 0,
-		_started = false,
-		_destroyed = false,
-	} :: Fields, LobbyService)
+			_settings = resolve(config),
+			_lobbies = {},
+			_byInstance = {},
+			_memberOf = {},
+			_blocked = {},
+			_rejected = {},
+			_departed = {},
+			_shared = nil,
+			_connections = {},
+			_teleportFailed = nil,
+			_elapsed = 0,
+			_started = false,
+			_destroyed = false,
+		} :: Fields,
+		LobbyService
+	)
 	return self
 end
 
@@ -678,9 +684,14 @@ function LobbyService.Start(self: LobbyService)
 	end)
 	table.insert(
 		connections,
-		Net.OnServerEvent(COMMAND_REMOTE, { Net.OneOf(COMMANDS), Net.Optional(Net.Integer(1)) }, function(player, command, argument)
-			onCommand(self, player, command, argument)
-		end, { RateLimit = 4, Burst = 8 })
+		Net.OnServerEvent(
+			COMMAND_REMOTE,
+			{ Net.OneOf(COMMANDS), Net.Optional(Net.Integer(1)) },
+			function(player, command, argument)
+				onCommand(self, player, command, argument)
+			end,
+			{ RateLimit = 4, Burst = 8 }
+		)
 	)
 end
 

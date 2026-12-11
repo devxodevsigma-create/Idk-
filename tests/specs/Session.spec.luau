@@ -22,7 +22,14 @@ end
 
 local function partyData(members, leader, extra)
 	local data = {
-		NovaCoopParty = { Id = "party-1", LobbyId = "Elevator", ServerId = "srv", Leader = leader, Members = members, Capacity = #members },
+		NovaCoopParty = {
+			Id = "party-1",
+			LobbyId = "Elevator",
+			ServerId = "srv",
+			Leader = leader,
+			Members = members,
+			Capacity = #members,
+		},
 	}
 	for key, value in extra or {} do
 		data[key] = value

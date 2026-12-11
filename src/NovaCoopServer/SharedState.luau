@@ -50,14 +50,17 @@ export type SharedState = typeof(setmetatable({} :: Fields, SharedState))
 	Creates the mirror for `channel` (must be unique in the server) with `state` as its table.
 ]=]
 function SharedState.new(channel: string, state: { [string]: any }, options: Options?): SharedState
-	local self = setmetatable({
-		Channel = channel,
-		State = state,
-		_replicator = StateReplicator.new(channel, { Rate = options and options.Rate }),
-		_players = {},
-		_connections = {},
-		_destroyed = false,
-	} :: Fields, SharedState)
+	local self = setmetatable(
+		{
+			Channel = channel,
+			State = state,
+			_replicator = StateReplicator.new(channel, { Rate = options and options.Rate }),
+			_players = {},
+			_connections = {},
+			_destroyed = false,
+		} :: Fields,
+		SharedState
+	)
 
 	table.insert(
 		self._connections,
